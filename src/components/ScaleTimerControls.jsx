@@ -18,6 +18,7 @@ export function ScaleTimerControls({
   transportKind,
   onTransportKindChange,
   connectStatus,
+  connectError,
   isConnected,
   liveWeightG = 0,
   batteryPercent = null,
@@ -63,7 +64,7 @@ export function ScaleTimerControls({
             type="button"
             onClick={onConnect}
             disabled={connectionLocked || connectStatus === 'connecting' || (transportKind === 'ble' && !bleAvailable)}
-            className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-[rgba(200,138,75,0.15)] text-[#c88a4b] border border-[rgba(200,138,75,0.3)] disabled:opacity-40"
+            className="hit-target-y text-[10px] font-bold px-3 py-1.5 rounded-lg bg-[rgba(200,138,75,0.15)] text-[#c88a4b] border border-[rgba(200,138,75,0.3)] disabled:opacity-40"
           >
             {connectStatus === 'connecting' ? 'Connecting…' : reconnect ? 'Pair another scale' : 'Connect scale'}
           </button>
@@ -112,7 +113,7 @@ export function ScaleTimerControls({
         </>
       )}
       {connectStatus === 'error' && (
-        <span className="text-[9px] text-rose-400">Connect failed</span>
+        <p role="status" className={`basis-full text-xs leading-relaxed ${ui.text}`}>{connectError || 'Could not connect. Check your scale and retry.'}</p>
       )}
       {scaleDebugLines.length > 0 && (
         <div className={`w-full text-[9px] font-mono ${ui.muted} space-y-0.5 pt-1`}>

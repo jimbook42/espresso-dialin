@@ -1,56 +1,75 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-/**
- * @param {() => void} onClose
- * @returns {() => void} cleanup — sync history when overlay closes without back
- */
+const overlays = [];
+let nextOverlay = 0;
+
 export function bindOverlayHistoryClose(onClose) {
-  let historyPushed = true;
-  window.history.pushState({ ...window.history.state, overlay: 'weighing-view' }, '');
-
-  const handlePopState = () => {
-    historyPushed = false;
-    onClose();
+  const token = ++nextOverlay;
+  const isTop = () => overlays.at(-1) === token;
+  const push = () => {
+    overlays.push(token);
+    window.history.pushState({ ...window.history.state, overlay: token }, '');
   };
+  push();
 
-  const handleKeyDown = (event) => {
-    if (event.key === 'Escape' && historyPushed) {
+  let closing = false;
+  const requestClose = () => {
+    if (!isTop()) return false;
+    if (!closing) {
+      closing = true;
       window.history.back();
     }
+    return true;
+  };
+  const handlePopState = (event) => {
+    if (!isTop() || event.state?.overlay === token) return;
+    overlays.pop();
+    closing = false;
+    if (onClose() === false) push();
+    // Parent overlays receive this same event after the top overlay is removed.
+    event.stopImmediatePropagation?.();
+  };
+  const handleKeyDown = (event) => {
+    if (event.key === 'Escape' && requestClose()) event.preventDefault?.();
+  };
+  const handleAndroidBack = (event) => {
+    if (requestClose()) event.preventDefault();
   };
 
   window.addEventListener('popstate', handlePopState);
-  window.addEventListener('keydown', handleKeyDown);
+  window.addEventListener('keydown', handleKeyDown, true);
+  globalThis.document?.addEventListener('dialin-android-back', handleAndroidBack);
 
-  return () => {
+  const cleanup = () => {
     window.removeEventListener('popstate', handlePopState);
-    window.removeEventListener('keydown', handleKeyDown);
-    if (historyPushed) {
-      historyPushed = false;
-      window.history.back();
-    }
+    window.removeEventListener('keydown', handleKeyDown, true);
+    globalThis.document?.removeEventListener('dialin-android-back', handleAndroidBack);
+    const index = overlays.indexOf(token);
+    if (index === -1) return;
+    const top = isTop();
+    overlays.splice(index, 1);
+    if (top && !closing) window.history.back();
   };
+  cleanup.requestClose = requestClose;
+  return cleanup;
 }
 
-/**
- * Push history on open; close via back, Escape, or programmatic onClose.
- *
- * @param {boolean} isOpen
- * @param {() => void} onClose
- * @returns {() => void} requestClose — use for close buttons
- */
 export function useOverlayHistoryClose(isOpen, onClose) {
   const onCloseRef = useRef(onClose);
+  const binding = useRef(null);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    return bindOverlayHistoryClose(() => onCloseRef.current());
+    const close = bindOverlayHistoryClose(() => onCloseRef.current());
+    binding.current = close;
+    return () => {
+      binding.current = null;
+      close();
+    };
   }, [isOpen]);
 
-  return useCallback(() => {
-    window.history.back();
-  }, []);
+  return useCallback(() => binding.current?.requestClose(), []);
 }

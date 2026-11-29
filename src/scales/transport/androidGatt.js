@@ -31,23 +31,39 @@ export function androidGatt(model, { reconnect = false, signal } = {}) {
     async requestDevice() {
       if (reconnect && !(await AndroidShell.hasBluetoothPermissions()).granted) {
         recordDiagnostic('ble', 'permission-unavailable');
-        throw new Error('Bluetooth permission is required.');
+        throw new Error('Bluetooth permission is required. Tap Pair another scale to grant access.');
       }
       signal?.throwIfAborted();
       try {
         await BleClient.initialize({ androidNeverForLocation: true });
       } catch (error) {
         recordDiagnostic('ble', 'initialization-failed');
+        if (/permission denied/i.test(error?.message)) {
+          const permission = await AndroidShell.hasBluetoothPermissions().catch(() => null);
+          const retry = permission?.canExplainDenial
+            ? 'Tap Connect and allow access when prompted.'
+            : 'Retry Connect. If Android no longer asks, allow Nearby devices (or Location on older Android) in Android Settings > Apps > Espresso Dial-In > Permissions.';
+          throw new Error(`Bluetooth permission was denied or dismissed. ${retry}`, { cause: error });
+        }
+        if (/not supported|not available/i.test(error?.message)) {
+          throw new Error('Bluetooth LE is unavailable on this device. You can log weight manually.', { cause: error });
+        }
         throw error;
       }
       signal?.throwIfAborted();
       if (!(await BleClient.isEnabled())) {
         recordDiagnostic('ble', 'disabled');
-        throw new Error('Bluetooth is turned off.');
+        throw new Error('Bluetooth is turned off. Turn it on in Android Settings, then retry.');
       }
       // Android's chooser cannot express the existing name-prefix OR service filters.
       // The selected scale is accepted only if its expected GATT profile opens.
-      const selected = reconnect ? rememberedAndroidScale(model) : await BleClient.requestDevice();
+      const selected = await (reconnect ? Promise.resolve(rememberedAndroidScale(model))
+        : BleClient.requestDevice().catch((error) => {
+          if (/requestDevice cancelled/i.test(error?.message)) {
+            throw new DOMException('Scale selection cancelled. Tap Connect to try again.', 'NotFoundError');
+          }
+          throw error;
+        }));
       peripheral = selected && { deviceId: selected.deviceId, name: selected.name };
       signal?.throwIfAborted();
       if (!isAndroidAddress(peripheral?.deviceId)) throw new Error('Scale address is unavailable.');

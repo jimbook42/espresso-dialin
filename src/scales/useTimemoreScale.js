@@ -100,6 +100,7 @@ export function useTimemoreScale({
 
   const [transportKind, setTransportKind] = useState(() => resolveDefaultTransportKind(simAllowed));
   const [connectStatus, setConnectStatus] = useState('idle');
+  const [connectError, setConnectError] = useState('');
   const [liveWeightG, setLiveWeightG] = useState(0);
   const [liveRelativeWeightG, setLiveRelativeWeightG] = useState(0);
   const [weightTriggersPrimed, setWeightTriggersPrimed] = useState(false);
@@ -288,6 +289,7 @@ export function useTimemoreScale({
     let transport;
     const simulated = resolveEffectiveTransportKind(transportKind, simAllowed) === 'sim';
     if (!simulated) recordDiagnostic('ble', reconnect === true ? 'reconnecting' : 'pairing');
+    setConnectError('');
     setConnectStatus('connecting');
     setBatteryPercent(null);
     try {
@@ -329,6 +331,10 @@ export function useTimemoreScale({
       if (!simulated) recordDiagnostic('ble', attempt.signal.aborted || err?.name === 'NotFoundError' ? 'cancelled' : 'failed');
       if (!attempt.signal.aborted) {
         if (reconnect !== true) console.warn('[scale] connect failed', err);
+        const actionable = /permission (was denied|is required)|Bluetooth (is turned off|LE is unavailable)|selection cancelled/i.test(err?.message);
+        setConnectError(actionable ? err.message : err?.name === 'NotFoundError'
+          ? 'No scale selected. Tap Connect to try again.'
+          : 'Could not connect. Turn on your scale, keep it nearby, and verify the scale model in Settings.');
         setConnectStatus('error');
       } else if (isAndroidApp) setConnectStatus('idle');
     } finally {
@@ -605,6 +611,7 @@ export function useTimemoreScale({
     transportKind,
     setTransportKind,
     connectStatus,
+    connectError,
     isConnected,
     liveWeightG,
     liveRelativeWeightG,

@@ -77,6 +77,24 @@ describe('Android scale connection boundary', () => {
     expect(rememberedAndroidScale(model)).toEqual(peripheral);
   });
 
+  it.each([
+    [true, /Tap Connect and allow access/],
+    [false, /Android Settings/],
+  ])('offers the appropriate next step after a denied permission (rationale %s)', async (rationale, message) => {
+    BleClient.initialize.mockRejectedValueOnce(new Error('Permission denied.'));
+    AndroidShell.hasBluetoothPermissions.mockResolvedValue({ granted: false, canExplainDenial: rationale });
+    await expect(androidGatt(model).requestDevice()).rejects.toThrow(message);
+    expect(BleClient.requestDevice).not.toHaveBeenCalled();
+  });
+
+  it('reports a cancelled chooser without opening a connection', async () => {
+    BleClient.requestDevice.mockRejectedValueOnce(new Error('requestDevice cancelled.'));
+    await expect(androidGatt(model).requestDevice()).rejects.toMatchObject({
+      name: 'NotFoundError', message: 'Scale selection cancelled. Tap Connect to try again.',
+    });
+    expect(BleClient.connect).not.toHaveBeenCalled();
+  });
+
   it('rejects stale connected state after a disconnect during native setup', async () => {
     BleClient.connect.mockImplementation(async (_id, onDisconnect) => onDisconnect());
     const device = await androidGatt(model).requestDevice();

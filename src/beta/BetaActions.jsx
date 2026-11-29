@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useOverlayHistoryClose } from '../hooks/useOverlayHistoryClose.js';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AndroidShell, isAndroidApp } from '../native/androidShell.js';
 import { db } from '../utils/grinderLogic.js';
@@ -14,6 +15,7 @@ const noShots = [];
 
 function BetaDialog({ title, ui, onClose, children }) {
   const ref = useRef(null);
+  const requestClose = useOverlayHistoryClose(true, onClose);
   useEffect(() => {
     const element = ref.current;
     element.showModal();
@@ -21,11 +23,11 @@ function BetaDialog({ title, ui, onClose, children }) {
   }, []);
   return <dialog ref={ref} aria-label={title}
     onKeyDown={(event) => event.stopPropagation()}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onCancel={(event) => { event.preventDefault(); requestClose(); }}
     className={`m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg space-y-3 overflow-y-auto rounded-2xl p-4 backdrop:bg-black/70 ${ui.card} ${ui.text}`}>
     <div className="flex items-center justify-between gap-2">
       <h2 className="font-bold">{title}</h2>
-      <button type="button" className={button(ui)} onClick={onClose}>Close</button>
+      <button type="button" className={button(ui)} onClick={requestClose}>Close</button>
     </div>
     {children}
   </dialog>;

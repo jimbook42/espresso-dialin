@@ -13,6 +13,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -154,7 +155,17 @@ public class AndroidShell extends Plugin {
             ? isPermissionGranted(Manifest.permission.BLUETOOTH_SCAN) && isPermissionGranted(Manifest.permission.BLUETOOTH_CONNECT)
             : isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
                 && isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION);
-        call.resolve(new JSObject().put("granted", granted));
+        String[] permissions = Build.VERSION.SDK_INT >= 31
+            ? new String[] { Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT }
+            : new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+        boolean canExplain = false;
+        for (String permission : permissions) {
+            if (!isPermissionGranted(permission)
+                && ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), permission)) {
+                canExplain = true;
+            }
+        }
+        call.resolve(new JSObject().put("granted", granted).put("canExplainDenial", canExplain));
     }
 
     private boolean isPermissionGranted(String permission) {
@@ -174,14 +185,19 @@ public class AndroidShell extends Plugin {
     protected void handleOnPause() {
         foreground = false;
         applyScreenFlag();
-        getBridge().triggerDocumentJSEvent("dialin-android-paused");
+        dispatchLifecycle("dialin-android-paused");
     }
 
     @Override
     protected void handleOnResume() {
         foreground = true;
         applyScreenFlag();
-        getBridge().triggerDocumentJSEvent("dialin-android-resumed");
+        dispatchLifecycle("dialin-android-resumed");
+    }
+
+    private void dispatchLifecycle(String event) {
+        getBridge().executeOnMainThread(() -> getBridge().getWebView().evaluateJavascript(
+            "document.dispatchEvent(new Event('" + event + "'))", null));
     }
 
     private void applyScreenFlag() {

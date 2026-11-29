@@ -2,6 +2,11 @@
   "appId": "com.jimbook.espressodialin",
   "appName": "Espresso Dial-In",
   "webDir": "dist",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native"
+    }
+  },
   "server": {
     "hostname": "localhost",
     "androidScheme": "https"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useOverlayHistoryClose } from '../hooks/useOverlayHistoryClose.js';
 import { Pause, Play, Trash2, X } from 'lucide-react';
 import {
   formatReplaySizeMb,
@@ -18,6 +19,7 @@ import { deleteLastLabShotReplay } from '../flairPressureLab/labShotReplayDb.js'
  * }} props
  */
 export function LabShotReplayScreen({ open, onClose, onDeleted, blob, meta, ui }) {
+  const requestClose = useOverlayHistoryClose(Boolean(open && blob && meta), onClose);
   const videoRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [currentS, setCurrentS] = useState(0);
@@ -69,7 +71,7 @@ export function LabShotReplayScreen({ open, onClose, onDeleted, blob, meta, ui }
     try {
       await deleteLastLabShotReplay();
       onDeleted();
-      onClose();
+      requestClose();
     } catch {
       // ignore
     }
@@ -96,7 +98,7 @@ export function LabShotReplayScreen({ open, onClose, onDeleted, blob, meta, ui }
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <button
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
           className="p-2 rounded-lg hover:bg-white/10"
           aria-label="Close replay"
         >
