@@ -98,7 +98,7 @@ export function StandalonePressureRecorder({
           <p className={`text-sm ${ui.sub}`}>Duration {elapsed}</p>
           {samples?.length ? (
             <>
-              <ShotPressureChart samples={samples} peakBar={pressure.labPressurePeakBar} />
+              <ShotPressureChart samples={samples} smoothPressure={camera?.smoothPressure} peakBar={pressure.labPressurePeakBar} />
               <label className={ui.label}>Shot name<input name="name" className={input} value={details.name} onChange={update} /></label>
               <div className="grid grid-cols-2 gap-2">
                 <label className={ui.label}>Dose (g)<input name="dose" type="number" min="0.01" step="any" inputMode="decimal" className={input} value={details.dose} onChange={update} /></label>

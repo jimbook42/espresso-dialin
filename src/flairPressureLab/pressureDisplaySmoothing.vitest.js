@@ -159,6 +159,7 @@ describe('causal pressure display', () => {
       { tS: .25, bar: 4, dim: false, breakBefore: true },
       { tS: .75, bar: 8, dim: false, breakBefore: true },
     ]);
+    expect(pressureChartPointsForDisplay(samples, false)).toEqual(pressureChartPointsForDisplay(samples));
     expect(rollingDisplayBar(samples, .125)).toBeNull();
     expect(rollingDisplayBar(samples, 1)).toBeNull();
   });

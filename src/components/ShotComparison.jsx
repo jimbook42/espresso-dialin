@@ -81,11 +81,16 @@ function recordingSeries(profile, id) {
   return id === 'pressure' && profile.pressureTimingUnavailable ? profile.recordingPressure : profile[id];
 }
 
-export function ShotComparison({ shot, referenceShot, referenceDate, ui, smoothFlow = true }) {
-  const profiles = useMemo(() => [shot, referenceShot].map((item) => ({
-    ...buildComparisonProfile(item),
-    flow: buildExtractionFlowPlot(item, smoothFlow),
-  })), [shot, referenceShot, smoothFlow]);
+export function ShotComparison({ shot, referenceShot, referenceDate, ui, smoothFlow = true, smoothPressure = true }) {
+  const profiles = useMemo(() => [shot, referenceShot].map((item) => {
+    const profile = buildComparisonProfile(item, { smoothPressure });
+    return {
+      ...profile,
+      pressure: profile.displayPressure,
+      recordingPressure: profile.displayRecordingPressure,
+      flow: buildExtractionFlowPlot(item, smoothFlow),
+    };
+  }), [shot, referenceShot, smoothFlow, smoothPressure]);
   const [view, setView] = useState(null);
   const available = measurements.filter(({ id }) => profiles.some((profile) => recordingSeries(profile, id).length > 0));
   const measurement = available.find(({ id }) => id === view) ?? available[0];

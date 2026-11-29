@@ -13,6 +13,7 @@ import { historicalSchemas, v1Bean, v1Recipe, v1Shot, v10Shot } from './historic
 import { MANUAL_SHOT_DRAFT_KEY } from '../utils/manualShotDraft.js';
 import { patchGlobalSettings } from '../settings/patchGlobalSettings.js';
 import { smoothFlowGraphs } from '../settings/flowGraphPreference.js';
+import { smoothPressureGraphs } from '../settings/pressureGraphPreference.js';
 
 const appVersion = '4.15.2';
 const tables = ['beans', 'recipes', 'shots', 'settings'];
@@ -77,18 +78,22 @@ afterEach(async () => {
 });
 
 describe('full app transfer', () => {
-  it.each([undefined, false, true])('round-trips the flow graph preference %s without rewriting a shot', async (savedValue) => {
+  it.each([undefined, false, true])('round-trips independent graph preferences (%s flow) without rewriting a shot', async (savedValue) => {
     expect(smoothFlowGraphs(undefined)).toBe(true);
+    expect(smoothPressureGraphs(undefined)).toBe(true);
     const initial = empty();
     initial.shots = [v10Shot];
     initial.settings = [{ id: 'global', grinderModel: 'Niche Zero' }];
     const source = await setup(initial);
-    if (savedValue !== undefined) await patchGlobalSettings(source.database, { smoothFlowGraphs: savedValue });
+    if (savedValue !== undefined) {
+      await patchGlobalSettings(source.database, { smoothFlowGraphs: savedValue, smoothPressureGraphs: !savedValue });
+    }
     source.database.close();
     await source.database.open();
     const current = await source.database.settings.get('global');
     expect(smoothFlowGraphs(current)).toBe(savedValue ?? true);
     expect(current.smoothFlowGraphs).toBe(savedValue);
+    expect(smoothPressureGraphs(current)).toBe(savedValue === undefined || !savedValue);
     const { file } = await source.store.capture();
 
     const destination = await setup();

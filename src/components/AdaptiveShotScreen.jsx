@@ -4,6 +4,7 @@ import { useShotLabPressureContext } from './ShotLabPressureContext.jsx';
 import { ShotGaugeCamera } from './ShotGaugeCamera.jsx';
 import { getScaleLiveWeightSnapshot, resolveShotWeightReadout, subscribeScaleLiveWeight } from '../scales/scaleLiveWeightStore.js';
 import { cycleShotMetric, resolveShotScreen, shotEquipment } from '../settings/shotScreenLayout.js';
+import { smoothPressureGraphs } from '../settings/pressureGraphPreference.js';
 import { pressureChartPointsForDisplay } from '../flairPressureLab/pressureDisplaySmoothing.js';
 import { flowPointsForPlot, LIVE_FLOW_STROKE, splitFlowPlot, typicalFlowRange } from '../scales/flowPlotRange.js';
 import './shotScreenLayout.css';
@@ -13,9 +14,9 @@ const units = { pressure: 'bar', weight: 'g', time: 's', flow: 'g/s' };
 const colours = { pressure: '#c97868', weight: '#f5f2eb', time: '#f5f2eb', flow: LIVE_FLOW_STROKE };
 const number = (value, places = 1) => value != null && Number.isFinite(value) ? value.toFixed(places) : '—';
 
-function LiveShotChart({ pressure = [], flow = [], gauge, scale, grow = false }) {
+function LiveShotChart({ pressure = [], flow = [], gauge, scale, smoothPressure, grow = false }) {
   // Reuse the pressure display's gap semantics. Missing samples remain gaps.
-  const bars = gauge ? pressureChartPointsForDisplay(pressure) : [];
+  const bars = gauge ? pressureChartPointsForDisplay(pressure, smoothPressure) : [];
   const { flowEnd, flowMin, flowMax, visible, outliers } = useMemo(() => {
     const flows = scale ? flow.filter((point) => !point.gap && Number.isFinite(point.tS) && Number.isFinite(point.flowGs)) : [];
     const [min, max] = typicalFlowRange(flows);
@@ -144,7 +145,7 @@ export function ShotScreenView({ settings, equipment = shotEquipment(settings), 
     {(trust || cameraMounted) && <div className={`shot-trust-camera ${trust ? 'shot-trust-camera--open' : ''}`} aria-hidden={!trust} inert={!trust}>
       <div className="shot-trust-camera-inner"><ShotGaugeCamera pressure={pressure} expanded active={trust} onToggle={() => requestGaugeVisibility(false)} barText={pressureText} preview={preview} edgeMetrics={edgeMetrics} /></div>
     </div>}
-    {options.chart && !options.minimal && <LiveShotChart pressure={pressure?.samples} flow={flowSeries} gauge={equipment.gauge} scale={equipment.scale} grow={options.layout === 'scale'} />}
+    {options.chart && !options.minimal && <LiveShotChart pressure={pressure?.samples} flow={flowSeries} gauge={equipment.gauge} scale={equipment.scale} smoothPressure={smoothPressureGraphs(settings)} grow={options.layout === 'scale'} />}
   </div>;
 }
 

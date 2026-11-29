@@ -11,6 +11,7 @@ import {
 import { isLabCameraPressureEnabled, labGaugeTapCalibrationFromSettings, labPressureModelTiebreak, labPressureReaderLegacy, labPressureScaleLegacy } from '../settings/labCameraPressure.js';
 import { LabGaugeTapCalibrateSheet } from './LabGaugeTapCalibrateSheet.jsx';
 import { useLabPressureCornerPreviewStyle } from '../flairPressureLab/hooks/useLabPressureCornerPreviewStyle.js';
+import { smoothPressureGraphs } from '../settings/pressureGraphPreference.js';
 import { useLabShotReplay } from '../flairPressureLab/hooks/useLabShotReplay.js';
 
 export const ShotLabPressureContext = createContext(null);
@@ -193,6 +194,7 @@ export function ShotLabPressureProvider({
     readerPath: pressure.readerPath,
     peakBar: pressure.peakBar,
     samples: pressure.samples,
+    smoothPressure: smoothPressureGraphs(settings),
     phaseGoal,
     aimText,
     testingLabel,

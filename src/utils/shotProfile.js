@@ -109,7 +109,13 @@ export function hasPhysicalShotChart(shot) {
   return Boolean((sources.pressure && shot.labPressureCurve?.length) || (sources.scale && shot.scaleFlowCurve?.length));
 }
 
-export function buildShotProfile(shot, { physicalOnly = false, smoothFlow = false } = {}) {
+function plotSavedPressure(raw, smooth) {
+  if (!smooth) return raw;
+  return pressureChartPointsForDisplay(raw.map((point) => ({ ...point, reset: point.breakBefore })))
+    .map((point, index) => ({ ...point, breakBefore: raw[index].breakBefore }));
+}
+
+export function buildShotProfile(shot, { physicalOnly = false, smoothFlow = false, smoothPressure = true } = {}) {
   const timing = recordedShotTiming(shot);
   const sources = physicalShotSources(timing);
   const pressureOriginS = toSeconds(timing?.pressureOriginMs);
@@ -149,9 +155,7 @@ export function buildShotProfile(shot, { physicalOnly = false, smoothFlow = fals
     peakFlowGs: peak(flow, 'flowGs'),
     finalWeightG: weight.at(-1)?.weightG ?? null,
     pressure,
-    displayPressure: shift(pressureChartPointsForDisplay(pressureLocal.map((point) => ({
-      ...point, reset: point.breakBefore,
-    }))).map((point, index) => ({ ...point, breakBefore: pressureLocal[index].breakBefore })), pressureTime),
+    displayPressure: shift(plotSavedPressure(pressureLocal, smoothPressure), pressureTime),
     weight,
     flow,
     pressureInterrupted,
@@ -168,13 +172,15 @@ export function buildShotProfile(shot, { physicalOnly = false, smoothFlow = fals
   };
 }
 
-export function buildComparisonProfile(shot) {
+export function buildComparisonProfile(shot, { smoothPressure = false } = {}) {
   const timing = recordedShotTiming(shot);
   const extraction = extractionTiming(timing);
   const startMs = extraction?.startMs;
   const pressureLocal = readCurve(shot.labPressureCurve, 'bar', validPressure, PRESSURE_GAP_S);
   const pressureAligned = startMs != null && Number.isFinite(timing.pressureOriginMs);
-  const pressure = pressureAligned ? shift(pressureLocal, (tS) => tS + (timing.pressureOriginMs - startMs) / 1000) : [];
+  const pressureTime = (tS) => tS + (timing.pressureOriginMs - startMs) / 1000;
+  const pressure = pressureAligned ? shift(pressureLocal, pressureTime) : [];
+  const plottedPressure = plotSavedPressure(pressureLocal, smoothPressure);
   const scaleAligned = startMs != null && Number.isFinite(timing.scaleOriginMs);
   const scaleOffsetS = scaleAligned ? (timing.scaleOriginMs - startMs) / 1000 : 0;
   // Saving retains the original scale session on disconnect without appending reconnect observations.
@@ -186,6 +192,8 @@ export function buildComparisonProfile(shot) {
     ...savedShotMeasurements(shot),
     pressure,
     recordingPressure: pressureAligned ? [] : pressureLocal,
+    displayPressure: pressureAligned && smoothPressure ? shift(plottedPressure, pressureTime) : pressure,
+    displayRecordingPressure: pressureAligned ? [] : plottedPressure,
     weight,
     flow,
     sources: physicalShotSources(timing),

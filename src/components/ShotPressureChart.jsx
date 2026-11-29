@@ -21,6 +21,7 @@ import { pressureLiveStroke } from '../flairPressureLab/shotLabPressureTokens.js
  *     chartMaxBar?: number | null,
  *   },
  *   savedCurve?: boolean,
+ *   smoothPressure?: boolean,
  * }} props
  */
 export function ShotPressureChart({
@@ -29,9 +30,10 @@ export function ShotPressureChart({
   peakBar = null,
   phaseGoal = null,
   savedCurve = false,
+  smoothPressure = true,
 }) {
   const labelId = useId();
-  const points = pressureChartPointsForDisplay(samples);
+  const points = pressureChartPointsForDisplay(samples, smoothPressure);
   const plotTime = (tS) => savedCurve ? labPressureCurvePlotTimeS(tS) : tS;
   const bridges = pressureGapBridges(points);
   if (!points.length) return null;

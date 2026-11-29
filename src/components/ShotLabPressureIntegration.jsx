@@ -49,6 +49,7 @@ export function ShotLabPressureIntegration({ variant, ui }) {
           readerUncertain={ctx.readerUncertain}
           peakBar={ctx.peakBar}
           samples={ctx.samples}
+          smoothPressure={ctx.smoothPressure}
           phaseGoal={ctx.phaseGoal}
           aimText={ctx.aimText}
           testingLabel={ctx.testingLabel}

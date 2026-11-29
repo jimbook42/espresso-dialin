@@ -82,17 +82,18 @@ export function pressureChartPointsFromRaw(samples) {
 }
 
 /**
- * Display-only causal pressure curve, shared by live readout and History.
+ * Pressure graph points with the same segment boundaries in either mode.
  * @param {LabPressureRawSample[]} samples
+ * @param {boolean} smooth
  */
-export function pressureChartPointsForDisplay(samples) {
-  const filter = createPressureCurveFilter();
+export function pressureChartPointsForDisplay(samples, smooth = true) {
+  const filter = smooth ? createPressureCurveFilter() : null;
   const points = [];
   let previousTS = null, gap = true;
   for (const sample of samples ?? []) {
-    const bar = filter.step(sample.bar, sample.tS * 1000, sample.reset === true);
-    if (bar == null) { gap = true; continue; }
-    const breakBefore = gap || (previousTS != null
+    const bar = filter ? filter.step(sample.bar, sample.tS * 1000, sample.reset === true) : sample.bar;
+    if (!Number.isFinite(bar) || !Number.isFinite(sample.tS)) { gap = true; continue; }
+    const breakBefore = gap || sample.reset === true || (previousTS != null
       && (sample.tS - previousTS) * 1000 > PRESSURE_CURVE_GAP_MS);
     points.push({ tS: sample.tS, bar, dim: sample.confident === false, breakBefore });
     previousTS = sample.tS;

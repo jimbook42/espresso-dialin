@@ -25,14 +25,14 @@ export async function encodeShotCardPng(canvas) {
 }
 
 // The same canvas is used for the preview and the exported PNG.
-export function drawShotCard(canvas, { shot, bean, grind, referenceShot, options, smoothFlow = true }) {
+export function drawShotCard(canvas, { shot, bean, grind, referenceShot, options, smoothFlow = true, smoothPressure = true }) {
   const entries = [{ shot, bean, grind, title: referenceShot ? 'YOUR SHOT' : 'SHOT PROFILE' },
     ...(referenceShot ? [{ shot: referenceShot, bean, grind: referenceShot.grinderModel, title: 'BEAN REFERENCE' }] : [])];
   const profiles = entries.map(({ shot: item }) => buildShotProfile({
     ...item,
     labPressureCurve: item.labPressureCurve?.map((point) => point?.gap ? { ...point, breakBefore: true } : point),
     scaleFlowCurve: item.scaleFlowCurve?.map((point) => point?.gap ? { ...point, breakBefore: true } : point),
-  }, { smoothFlow }));
+  }, { smoothFlow, smoothPressure }));
   const timedDomains = profiles.map((profile) => {
     const origin = profile.extractionStartS;
     return [Math.min(0, profile.minTimeS - origin), Math.max(1, profile.maxTimeS - origin)];
@@ -41,7 +41,7 @@ export function drawShotCard(canvas, { shot, bean, grind, referenceShot, options
     ? [Math.min(...timedDomains.map(([start]) => start)), Math.max(...timedDomains.map(([, end]) => end))]
     : null;
   const tracks = profiles.map((p) => [
-    { label: 'PRESSURE', unit: 'bar', points: p.pressure, key: 'bar', color: '#c97868' },
+    { label: 'PRESSURE', unit: 'bar', points: p.displayPressure, key: 'bar', color: '#c97868' },
     { label: 'WEIGHT', unit: 'g', points: p.weight, key: 'weightG', color: '#739c82' },
     { label: smoothFlow ? 'ESTIMATED FLOW · SMOOTH' : 'ESTIMATED FLOW · DETAIL', unit: 'g/s', points: p.flow, key: 'flowGs', color: LIVE_FLOW_STROKE,
       hadIntervals: p.averageFlowGs != null },

@@ -87,6 +87,26 @@ describe('comparison profiles', () => {
     }
   });
 
+  it('keeps pressure plots, alignment and raw measurements distinct on a recorded shot', () => {
+    const shot = {
+      ...pressureRecording,
+      shotProfileTiming: { ...timed, pressureSource: 'camera', pressureOriginMs: 500, extractionStartMs: 0 },
+    };
+    const saved = structuredClone(shot);
+    const trace = (points) => points.map(({ tS, bar, breakBefore }) => [tS, bar, breakBefore]);
+    const assertSameTrace = (left, right) => expect(trace(left)).toEqual(trace(right));
+    const smooth = buildShotProfile(shot);
+    const raw = buildShotProfile(shot, { smoothPressure: false });
+    assertSameTrace(raw.pressure, raw.displayPressure);
+    assertSameTrace(smooth.pressure, raw.pressure);
+    expect(smooth.peakPressureBar).toBe(raw.peakPressureBar);
+    expect(smooth.displayPressure.map(({ bar }) => bar)).not.toEqual(raw.displayPressure.map(({ bar }) => bar));
+    assertSameTrace(buildComparisonProfile(shot, { smoothPressure: true }).displayPressure, smooth.displayPressure);
+    assertSameTrace(buildComparisonProfile(shot).displayPressure, raw.displayPressure);
+    expect(buildComparisonProfile(shot, { smoothPressure: true }).pressure).toEqual(raw.pressure);
+    expect(shot).toEqual(saved);
+  });
+
   it('retains manual shot metrics with empty comparison curves', () => {
     expect(buildComparisonProfile({ actualTimeS: 28, actualDoseG: 18, actualYieldG: 36 })).toMatchObject({
       durationS: 28, doseG: 18, yieldG: 36, pressure: [], weight: [], flow: [], pressureTimingUnavailable: false,

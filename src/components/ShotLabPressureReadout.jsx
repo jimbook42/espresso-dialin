@@ -14,6 +14,7 @@ import { DIAL_RECALIBRATE_HINT } from '../flairPressureLab/hooks/useShotLabPress
  *   readerUncertain?: boolean,
  *   peakBar: number | null,
  *   samples: import('../flairPressureLab/pressureDisplaySmoothing.js').LabPressureRawSample[],
+ *   smoothPressure?: boolean,
  *   variant: 'inline' | 'fullscreen' | 'weighing',
  *   viewportWidth?: number,
  *   phaseGoal?: { targetBar?: number | null, taperBand?: { lowBar: number, highBar: number } | null },
@@ -29,6 +30,7 @@ function ShotLabPressureReadoutInner({
   readerUncertain = false,
   peakBar,
   samples,
+  smoothPressure,
   variant,
   viewportWidth,
   phaseGoal,
@@ -114,6 +116,7 @@ function ShotLabPressureReadoutInner({
       ) : null}
       <ShotPressureChart
         samples={samples}
+        smoothPressure={smoothPressure}
         compact={variant === 'inline' || variant === 'weighing'}
         peakBar={null}
         phaseGoal={phaseGoal}

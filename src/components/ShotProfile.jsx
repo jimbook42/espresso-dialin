@@ -128,7 +128,7 @@ function ProfileChart({ profile, ui, compact = false }) {
   );
 }
 
-export function HistoryShotChart({ shot, ui, smoothFlow = true }) {
+export function HistoryShotChart({ shot, ui, smoothFlow = true, smoothPressure = true }) {
   const surface = useRef(null);
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
   const [height, setHeight] = useState(170);
@@ -141,14 +141,14 @@ export function HistoryShotChart({ shot, ui, smoothFlow = true }) {
     observer.observe(surface.current);
     return () => observer.disconnect();
   }, []);
-  const profile = useMemo(() => near ? buildShotProfile(shot, { physicalOnly: true, smoothFlow }) : null, [shot, near, smoothFlow]);
+  const profile = useMemo(() => near ? buildShotProfile(shot, { physicalOnly: true, smoothFlow, smoothPressure }) : null, [shot, near, smoothFlow, smoothPressure]);
   return <div ref={surface} data-testid="history-recorded-chart" style={near ? undefined : { height }}>
     {profile && <ProfileChart profile={profile} ui={ui} compact />}
   </div>;
 }
 
-function ProfileDetails({ shot, ui, onRatingChange, onOpenBeanConsistency, smoothFlow }) {
-  const profile = useMemo(() => buildShotProfile(shot, { smoothFlow }), [shot, smoothFlow]);
+function ProfileDetails({ shot, ui, onRatingChange, onOpenBeanConsistency, smoothFlow, smoothPressure }) {
+  const profile = useMemo(() => buildShotProfile(shot, { smoothFlow, smoothPressure }), [shot, smoothFlow, smoothPressure]);
   const yieldLabel = profile.yieldSource === 'manual' ? 'Entered yield'
     : profile.yieldSource === 'scale' ? 'Scale yield' : 'Saved yield';
   const metrics = [
@@ -192,20 +192,20 @@ function ProfileDetails({ shot, ui, onRatingChange, onOpenBeanConsistency, smoot
   );
 }
 
-function ReferenceComparison({ shot, referenceShot, referenceDate, ui, smoothFlow }) {
+function ReferenceComparison({ shot, referenceShot, referenceDate, ui, smoothFlow, smoothPressure }) {
   const [open, setOpen] = useState(false);
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className={`flex min-h-11 cursor-pointer items-center text-sm font-semibold ${ui.accentText}`}>
         Compare with bean reference
       </summary>
-      {open && <ShotComparison shot={shot} referenceShot={referenceShot} referenceDate={referenceDate} ui={ui} smoothFlow={smoothFlow} />}
+      {open && <ShotComparison shot={shot} referenceShot={referenceShot} referenceDate={referenceDate} ui={ui} smoothFlow={smoothFlow} smoothPressure={smoothPressure} />}
     </details>
   );
 }
 
 export function ShotProfile({ shot, ui, referenceShot, referenceDate, onReferenceChange, onRatingChange, onOpenBeanConsistency,
-  smoothFlow = true }) {
+  smoothFlow = true, smoothPressure = true }) {
   const [open, setOpen] = useState(false);
   const isReference = referenceShot?.id === shot.id;
   return (
@@ -219,7 +219,7 @@ export function ShotProfile({ shot, ui, referenceShot, referenceDate, onReferenc
       {open && (
         <>
           <ProfileDetails shot={shot} ui={ui} onRatingChange={onRatingChange}
-            onOpenBeanConsistency={onOpenBeanConsistency} smoothFlow={smoothFlow} />
+            onOpenBeanConsistency={onOpenBeanConsistency} smoothFlow={smoothFlow} smoothPressure={smoothPressure} />
           {(shot.labPressureCurve?.length > 0 || shot.scaleFlowCurve?.length > 0) && (
             <PressureFlowAnalytics shot={shot} ui={ui} smoothFlow={smoothFlow} />
           )}
@@ -227,7 +227,7 @@ export function ShotProfile({ shot, ui, referenceShot, referenceDate, onReferenc
             <div className={`border-t ${ui.modalDivider}`}>
               {referenceShot && !isReference && (
                 <ReferenceComparison key={referenceShot.id} shot={shot} referenceShot={referenceShot}
-                  referenceDate={referenceDate} ui={ui} smoothFlow={smoothFlow} />
+                  referenceDate={referenceDate} ui={ui} smoothFlow={smoothFlow} smoothPressure={smoothPressure} />
               )}
               <button type="button" onClick={() => onReferenceChange(!isReference)}
                 className={`min-h-11 text-xs font-semibold ${ui.sub}`}>
