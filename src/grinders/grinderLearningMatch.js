@@ -1,8 +1,9 @@
-import { SETTE_GRINDER_ID } from './grinderRegistry.js';
+import { SETTE_GRINDER_ID, UNSPECIFIED_GRINDER_ID } from './grinderRegistry.js';
 
 export function shotMatchesGrinderForLearning(shot, activeGrinderModel) {
-  if (!activeGrinderModel) return true;
   const shotGrinder = shot?.grinderModel;
+  if (shotGrinder === UNSPECIFIED_GRINDER_ID || activeGrinderModel === UNSPECIFIED_GRINDER_ID) return false;
+  if (!activeGrinderModel) return true;
   if (shotGrinder === null || shotGrinder === undefined || shotGrinder === '') {
     return activeGrinderModel === SETTE_GRINDER_ID;
   }

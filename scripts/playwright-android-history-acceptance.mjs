@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { parseCsvLine } from '../src/utils/csvImport.js';
+import { SHOT_CSV_HEADERS } from '../src/utils/csvExport.js';
 import { startPreviewServer, waitForServer } from './lib/previewServer.mjs';
 
 assert.ok(process.env.DIALIN_PREVIEW_OUT_DIR, 'Point DIALIN_PREVIEW_OUT_DIR at the Android-mode web bundle.');
@@ -56,7 +58,7 @@ try {
     };
   });
   await page.goto(server.url);
-  await page.getByText(/Choose how you want to use Espresso Dial-In/).waitFor();
+  await page.getByText(/What would you like to do/).waitFor();
   const replayBytes = await page.evaluate(async ({ bean, shot }) => {
     function open(name, upgrade) {
       return new Promise((resolve, reject) => {
@@ -201,12 +203,81 @@ try {
   await issue.getByRole('button', { name: 'Done' }).click();
 
   await page.getByTitle('Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Help & diagnostics', exact: true }).click();
   await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
   const report = page.getByRole('dialog', { name: 'Report a problem' });
   await report.getByRole('checkbox', { name: /I agree to share/ }).check();
   await report.getByRole('button', { name: 'Share file' }).click();
   await report.getByText(/Share sheet opened/).waitFor();
   assert.equal((await files()).at(-1).mimeType, 'application/json');
+  const back = () => page.evaluate(() => !document.dispatchEvent(new Event('dialin-android-back', { cancelable: true })));
+  const settings = page.getByRole('dialog', { name: 'Preferences & Settings' });
+  assert.equal(await back(), true);
+  await report.waitFor({ state: 'hidden' });
+  await settings.getByRole('heading', { name: 'Help & diagnostics' }).waitFor();
+  assert.equal(await back(), true);
+  await settings.getByRole('button', { name: 'Data & backup', exact: true }).waitFor();
+  assert.equal(await back(), true);
+  await settings.waitFor({ state: 'hidden' });
+  assert.equal(await nav('History').getAttribute('aria-current'), 'page');
+
+  await card.getByRole('button', { name: 'Play shot replay', exact: true }).click();
+  const replay = page.getByRole('dialog', { name: 'Shot replay' });
+  await replay.waitFor();
+  assert.equal(await back(), true);
+  await replay.waitFor({ state: 'hidden' });
+  assert.equal(await nav('History').getAttribute('aria-current'), 'page');
+  console.log('PASS Android Back dispatch closes Report, Settings section, Settings and Replay in order');
+
+  await page.getByTitle('Settings', { exact: true }).click();
+  await settings.getByRole('button', { name: 'Data & backup', exact: true }).click();
+  const exportCsv = settings.getByRole('button', { name: 'Export All Shots to CSV' });
+  await page.evaluate(() => { window.testShell.next = 'cancel'; });
+  await exportCsv.click();
+  await settings.getByText('CSV export cancelled.', { exact: true }).waitFor();
+  const savedCount = (await files()).length;
+  await exportCsv.click();
+  await settings.getByText(/Saved verified-espresso_shots/).waitFor();
+  const csv = (await files()).at(-1);
+  assert.equal((await files()).length, savedCount + 1);
+  assert.equal(csv.mimeType, 'text/csv');
+  assert.equal(csv.share, false);
+  assert.deepEqual(parseCsvLine(new TextDecoder().decode(bytes(csv)).split('\n')[0]), SHOT_CSV_HEADERS);
+  const countShots = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('EspressoDialDB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction('shots').objectStore('shots').count();
+      read.onsuccess = () => { db.close(); resolve(read.result); };
+      read.onerror = () => reject(read.error);
+    };
+  }));
+  const originalCount = await countShots();
+  const chooserReady = page.waitForEvent('filechooser');
+  await settings.getByText('Import Shots from CSV', { exact: true }).click();
+  const chooser = await chooserReady;
+  await chooser.setFiles([]);
+  assert.equal(await countShots(), originalCount);
+  const input = settings.getByLabel('Import Shots from CSV');
+  await input.setInputFiles({ name: 'invalid.csv', mimeType: 'text/csv', buffer: Buffer.from('wrong,header\n1,2') });
+  await settings.getByText(/Missing required column: Timestamp/).waitFor();
+  assert.equal(await countShots(), originalCount);
+  const newCsv = ['Timestamp,Bean,Grinder,Grind Setting,Time(s),Dose(g),Yield(g)',
+    '2026-10-02T18:00:00Z,QA CSV Coffee,Sette 270Wi,8-A,29,18,36'].join('\n');
+  const file = { name: 'valid.csv', mimeType: 'text/csv', buffer: Buffer.from(newCsv) };
+  await input.setInputFiles(file);
+  await settings.getByText(/Ready to import 1 shot/).waitFor();
+  assert.equal(await countShots(), originalCount);
+  await settings.getByRole('button', { name: 'Cancel import' }).click();
+  assert.equal(await countShots(), originalCount);
+  await input.setInputFiles(file);
+  await settings.getByRole('button', { name: 'Confirm import' }).click();
+  await settings.getByText(/Imported 1 shot/).waitFor();
+  await input.setInputFiles(file);
+  await settings.getByText(/1 duplicate skipped/).waitFor();
+  assert.equal(await countShots(), originalCount + 1);
+  console.log('PASS Android-mode CSV bridge receipt/cancellation and file-input preview, invalid file, confirmation and duplicate guard');
   assert.deepEqual(pageErrors, []);
   console.log('PASS Android-mode preparation, mobile History chart and direct sharing, verified file receipts, replay identity, and both JSON reporting routes');
 } finally {

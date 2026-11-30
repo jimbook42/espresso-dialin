@@ -16,7 +16,7 @@ const recording = JSON.parse(await readFile(new URL(
 const savedRows = {
   settings: { id: 'global', grinderModel: 'Sette 270Wi', lastSelectedBeanId: 'legacy-bean', brewGuideEnabled: true,
     brewGuideIntroSeen: true, smartScaleDeviceId: 'manual', labCameraPressureEnabled: true,
-    labGaugeTapCalibration: { viewMoved: true } },
+    labGaugeTapCalibration: { viewMoved: true }, smoothFlowGraphs: false, smoothPressureGraphs: false },
   beans: { id: 'legacy-bean', name: 'Legacy coffee', isFinished: false, storageType: 'bag' },
   recipes: { id: 'legacy-recipe', beanId: 'legacy-bean', targetDoseG: 18, targetYieldG: 36, targetTimeMinS: 27, targetTimeMaxS: 32 },
   shots: { id: recording.shotId, beanId: 'legacy-bean', grinderModel: 'Sette 270Wi', timestamp: '2026-11-03T00:00:00Z',
@@ -33,7 +33,9 @@ function accessRows(page, rows = null) {
       const tx = db.transaction(stores, rows ? 'readwrite' : 'readonly');
       const result = {};
       for (const store of stores) {
-        if (rows) tx.objectStore(store).put(rows[store]);
+        if (rows) {
+          if (rows[store]) tx.objectStore(store).put(rows[store]);
+        }
         else {
           const request = tx.objectStore(store).getAll();
           request.onsuccess = () => { result[store] = request.result; };
@@ -68,10 +70,24 @@ async function current(page, name) {
   ), name);
 }
 
+const press = (page, name) => page.getByRole('button', { name, exact: true }).click();
+const goal = (page, name) => page.getByRole('radio', { name, exact: true });
+const grinder = (page) => page.getByLabel('Which grinder do you use?', { exact: true });
+const guide = (page) => page.getByRole('switch', { name: 'Brew Guide', exact: true });
+
 async function chooseInSettings(page, label) {
   const settings = page.getByRole('dialog', { name: 'Preferences & Settings' });
-  await settings.getByRole('radio', { name: label, exact: true }).check();
-  await settings.getByRole('button', { name: 'Save & Close' }).click();
+  await press(settings, 'My setup');
+  await press(settings, 'Change my setup');
+  await goal(settings, label).check();
+  await press(settings, 'Continue');
+  if (label !== 'Track pressure only') {
+    await press(settings, 'Continue');
+    await press(settings, 'Continue');
+  }
+  await press(settings, 'Save setup');
+  await settings.getByRole('heading', { name: 'My setup', exact: true }).waitFor();
+  await press(settings, 'Close settings');
   await settings.waitFor({ state: 'hidden' });
 }
 
@@ -91,42 +107,81 @@ try {
   browser = await chromium.launch();
   const brew = await browser.newPage({ viewport: small, isMobile: true, hasTouch: true });
   await visit(brew);
-  const defaultChoice = brew.getByRole('radio', { name: 'Brew & Dial-In', exact: true });
+  const defaultChoice = goal(brew, 'Dial in my espresso');
   await defaultChoice.focus();
   await defaultChoice.press('ArrowDown');
-  assert.equal(await brew.getByRole('radio', { name: 'Pressure Tracker', exact: true }).isChecked(), true);
-  await brew.getByRole('radio', { name: 'Brew & Dial-In', exact: true }).check();
-  await brew.getByRole('button', { name: 'Continue', exact: true }).click();
+  assert.equal(await goal(brew, 'Track pressure only').isChecked(), true);
+  await defaultChoice.check();
+  await press(brew, 'Continue');
+  await goal(brew, "I'm experienced.").check();
+  assert.equal(await guide(brew).getAttribute('aria-checked'), 'false');
+  await press(brew, 'Continue');
+  assert.equal(await brew.getByRole('button', { name: 'Continue', exact: true }).isEnabled(), false);
+  await grinder(brew).selectOption('Unspecified grinder');
+  await brew.reload();
+  assert.equal(await grinder(brew).inputValue(), 'Unspecified grinder');
+  await press(brew, 'Continue');
+  await brew.getByRole('heading', { name: 'Review your setup' }).waitFor();
+  await press(brew, 'Back');
+  assert.equal(await grinder(brew).inputValue(), 'Unspecified grinder');
+  await press(brew, 'Continue');
+  await press(brew, 'Finish');
   await current(brew, 'Dial');
   await brew.getByRole('button', { name: 'Add Your First Bean' }).waitFor();
   assert.equal(await nav(brew, 'Pressure').count(), 0);
+  assert.equal(await nav(brew, 'Brew Guide').count(), 0);
+  const { settings: [manualSettings] } = await accessRows(brew);
+  assert.equal(manualSettings.grinderModel, 'Unspecified grinder');
   await checkMobile(brew);
+  await accessRows(brew, {
+    settings: { ...manualSettings, lastSelectedBeanId: 'manual-bean' },
+    beans: { id: 'manual-bean', name: 'Manual coffee', roastType: 'Medium' },
+    recipes: { id: 'manual-recipe', beanId: 'manual-bean', targetDoseG: 18, targetYieldG: 36, targetTimeMinS: 27, targetTimeMaxS: 32 },
+  });
   await brew.reload();
   await current(brew, 'Dial');
+  await brew.getByTestId('dial-time-tile').locator('input').fill('29');
+  await brew.getByTestId('dial-yield-tile').locator('input').fill('36');
+  await press(brew, 'Balanced');
+  await press(brew, 'Log shot');
+  await brew.getByTestId('saved-share-shot').waitFor();
+  const { shots: [manualShot] } = await accessRows(brew);
+  assert.equal(manualShot.grinderModel, 'Unspecified grinder');
+  assert.equal(manualShot.setteMacro, null);
+  assert.equal(manualShot.recommendation, null);
   await brew.getByTitle('Settings', { exact: true }).click();
-  assert.equal(await brew.getByRole('radio', { name: 'Brew & Dial-In', exact: true }).isChecked(), true);
-  assert.equal(await brew.getByRole('switch', { name: 'Pressure from camera (beta)' }).isVisible(), false);
-  await chooseInSettings(brew, 'Combined');
+  await chooseInSettings(brew, 'Both');
   await nav(brew, 'Pressure').click();
   await current(brew, 'Pressure');
   await checkMobile(brew);
   assert.deepEqual(await brew.evaluate(() => window.mediaRequests), []);
-  console.log('PASS keyboard onboarding, simple Brew, mobile navigation and Settings switch at 320×640');
+  console.log('PASS keyboard goal selection, experienced guide off, explicit manual grinder and interrupted setup/resume');
 
   const combined = await browser.newPage({ viewport: galaxy, isMobile: true, hasTouch: true });
   await visit(combined);
-  await combined.getByRole('radio', { name: 'Combined', exact: true }).check();
-  await combined.getByRole('button', { name: 'Set up equipment first' }).click();
-  await combined.getByLabel('Primary grinder').selectOption('Sette 270Wi');
-  await combined.getByRole('button', { name: 'Next', exact: true }).click();
-  await combined.getByRole('button', { name: 'Next', exact: true }).click();
-  await combined.getByRole('button', { name: 'Finish', exact: true }).click();
+  await goal(combined, 'Both').check();
+  await press(combined, 'Continue');
+  await goal(combined, "I'm new to espresso.").check();
+  assert.equal(await guide(combined).getAttribute('aria-checked'), 'true');
+  await guide(combined).click();
+  assert.equal(await guide(combined).getAttribute('aria-checked'), 'false');
+  await guide(combined).click();
+  await press(combined, 'Continue');
+  const custom = await grinder(combined).locator('option').filter({ hasText: /custom grinder/i }).first().getAttribute('value');
+  await grinder(combined).selectOption(custom);
+  await combined.getByPlaceholder('e.g. DF64').fill('QA Grinder');
+  await combined.getByLabel('Bluetooth scale (optional)').selectOption('timemore-dot');
+  await press(combined, 'Continue');
+  await combined.getByText('QA Grinder', { exact: true }).waitFor();
+  await press(combined, 'Finish');
   await current(combined, 'Dial');
   await nav(combined, 'Brew Guide').waitFor();
   await nav(combined, 'Pressure').waitFor();
   const combinedRows = await accessRows(combined);
   assert.equal(combinedRows.settings[0].experiencePreference, 'combined');
-  assert.equal(combinedRows.settings[0].grinderModel, 'Sette 270Wi');
+  assert.equal(combinedRows.settings[0].grinderModel, 'QA Grinder');
+  assert.equal(combinedRows.settings[0].smartScaleDeviceId, 'timemore-dot');
+  assert.equal(combinedRows.settings[0].brewGuideEnabled, true);
   await nav(combined, 'Pressure').click();
   await current(combined, 'Pressure');
   await nav(combined, 'Dial').click();
@@ -137,7 +192,7 @@ try {
   await combined.reload();
   await current(combined, 'Dial');
   assert.deepEqual(await accessRows(combined), combinedRows);
-  console.log('PASS Combined onboarding preserves optional grinder, scale and Brew Guide setup');
+  console.log('PASS Combined onboarding, guide override, custom grinder, supported scale and tab Back/Forward');
 
   const legacy = await browser.newPage({ viewport: galaxy, isMobile: true, hasTouch: true });
   await visit(legacy);
@@ -150,8 +205,7 @@ try {
   await nav(legacy, 'Pressure').waitFor();
   const beforeSwitch = await accessRows(legacy);
   await legacy.getByTitle('Settings', { exact: true }).click();
-  assert.equal(await legacy.getByRole('radio', { name: 'Combined', exact: true }).isChecked(), true);
-  await chooseInSettings(legacy, 'Pressure Tracker');
+  await chooseInSettings(legacy, 'Track pressure only');
   await current(legacy, 'Pressure');
   await checkMobile(legacy);
   await legacy.getByRole('button', { name: 'View shot history' }).click();
@@ -168,10 +222,11 @@ try {
   await legacy.setViewportSize(galaxy);
   assert.deepEqual((await accessRows(legacy)).shots, beforeSwitch.shots);
   await legacy.getByTitle('Settings', { exact: true }).click();
-  await chooseInSettings(legacy, 'Brew & Dial-In');
+  await chooseInSettings(legacy, 'Dial in my espresso');
   const afterSwitch = await accessRows(legacy);
   assert.deepEqual(afterSwitch, { ...beforeSwitch,
-    settings: [{ ...beforeSwitch.settings[0], experiencePreference: 'brew' }] });
+    settings: [{ ...beforeSwitch.settings[0], experiencePreference: 'brew',
+      flairEnabled: false, preInfusionEnabled: false, labCameraPressureEnabled: false }] });
   assert.deepEqual(await legacy.evaluate(() => window.mediaRequests), []);
   console.log('PASS legacy Dial and Brew Guide, rated History and unchanged stored data at 412×915');
 
@@ -180,14 +235,19 @@ try {
     const pressure = persistent.pages()[0];
     await visit(pressure);
     if (launch === 0) {
-      await pressure.getByRole('radio', { name: 'Pressure Tracker', exact: true }).check();
-      await pressure.getByRole('button', { name: 'Continue', exact: true }).click();
+      await goal(pressure, 'Track pressure only').check();
+      await press(pressure, 'Continue');
+      await pressure.getByRole('heading', { name: 'Review your setup' }).waitFor();
+      assert.equal(await grinder(pressure).count(), 0);
+      await press(pressure, 'Finish');
     }
     await current(pressure, 'Pressure');
     const start = pressure.getByRole('button', { name: 'Start recording', exact: true });
     await start.waitFor();
     assert.equal(await start.isEnabled(), false);
     await pressure.getByRole('button', { name: 'Pressure settings' }).click();
+    await press(pressure, 'My setup');
+    assert.equal(await pressure.getByLabel('Primary grinder').count(), 0);
     assert.equal(await pressure.getByRole('switch', { name: 'Pressure from camera (beta)' }).isChecked(), false);
     assert.deepEqual(await pressure.evaluate(() => window.mediaRequests), []);
     const { beans, recipes, shots, settings } = await accessRows(pressure);

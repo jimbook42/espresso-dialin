@@ -52,6 +52,7 @@ try {
   }, { settings, v1Bean, v1Recipe, v1Shot });
   await page.reload();
   await page.getByTitle('Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Data & backup', exact: true }).click();
   const transfer = page.getByRole('region', { name: 'Transfer & Backup' });
   assert.equal(await transfer.getByRole('button', { name: 'Import existing app' }).count(), 0);
   const downloadReady = page.waitForEvent('download');
@@ -95,6 +96,7 @@ try {
   await android.reload();
   const settingsButton = android.getByTitle('Settings', { exact: true });
   await settingsButton.click();
+  await android.getByRole('button', { name: 'Data & backup', exact: true }).click();
   const importSection = android.getByRole('region', { name: 'Transfer & Backup' });
   await importSection.locator('input[type=file]').setInputFiles({
     name: download.suggestedFilename(), mimeType: 'application/octet-stream', buffer: archiveBytes,
@@ -113,6 +115,7 @@ try {
   assert.match(await android.getByText('Total', { exact: true }).locator('..').innerText(), /Total\s+2 shots/i);
   await android.reload();
   await settingsButton.click();
+  await android.getByRole('button', { name: 'Data & backup', exact: true }).click();
   await importSection.getByRole('button', { name: 'Verify imported data' }).click();
   await importSection.getByText('Transfer verification: PASS', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
@@ -154,6 +157,7 @@ try {
   await importSection.getByRole('button', { name: 'Confirm transfer' }).click();
   await importSection.waitFor({ state: 'hidden' });
   await settingsButton.click();
+  await android.getByRole('button', { name: 'Data & backup', exact: true }).click();
   await importSection.getByRole('button', { name: 'Verify imported data' }).click();
   await importSection.getByText('Transfer verification: PASS', { exact: true }).waitFor();
   const persisted = await android.evaluate(() => new Promise((resolve, reject) => {

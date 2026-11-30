@@ -31,7 +31,7 @@ try {
     };
   });
   await page.goto(server.url);
-  await page.getByText(/Choose how you want to use Espresso Dial-In/).waitFor();
+  await page.getByText(/What would you like to do/).waitFor();
   await page.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('EspressoDialDB');
     open.onerror = () => reject(open.error);

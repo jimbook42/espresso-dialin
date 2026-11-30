@@ -125,7 +125,7 @@ function settingsPanel(page) {
 
 async function openSettings(page) {
   await page.getByRole('button', { name: /settings/i }).first().click();
-  await page.waitForSelector('text=Preferences & Settings');
+  await page.getByRole('button', { name: 'My setup', exact: true }).click();
 }
 
 async function closeSettings(page) {

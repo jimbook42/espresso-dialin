@@ -24,7 +24,10 @@ const known = {
 const reference = { beanId: bean.id, shotId: unknown.id };
 const globalSettings = { id: 'global', experiencePreference: 'combined', grinderModel: 'Sette 270Wi' };
 const press = (page, name) => page.getByRole('button', { name, exact: true }).click();
-const settings = (page) => page.getByTitle('Settings', { exact: true }).click();
+const settings = async (page) => {
+  await page.getByTitle('Settings', { exact: true }).click();
+  await press(page, 'Data & backup');
+};
 const preview = startPreviewServer(4291);
 let browser;
 
@@ -145,6 +148,7 @@ try {
   await settings(imported);
   for (const [index, bytes] of [missingCsv, knownCsv].entries()) {
     await imported.locator('input[accept=".csv,text/csv"]').setInputFiles({ name: `shot-${index}.csv`, mimeType: 'text/csv', buffer: bytes });
+    await press(imported, 'Confirm import');
     await imported.waitForFunction((size) => new Promise((resolve) => {
       const request = indexedDB.open('EspressoDialDB');
       request.onsuccess = () => {

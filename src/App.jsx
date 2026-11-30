@@ -1,7 +1,7 @@
 import { BetaActions } from './beta/BetaActions.jsx';
-import { isAndroidApp } from './native/androidShell.js';
+import { isAndroidApp, saveAndroidFile } from './native/androidShell.js';
 import { useAndroidKeepAwake } from './native/useAndroidKeepAwake.js';
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useEffectEvent } from 'react';
 import {
   db,
   generateId,
@@ -60,6 +60,7 @@ import {
 import { buildAppDefaultInitialGrindHint } from './utils/initialGrindHint.js';
 import {
   CUSTOM_GRINDER_PICKER_ID,
+  UNSPECIFIED_GRINDER_ID,
   defaultBrewTemperatureForGrinder,
   formatCurrentGrindLabel,
   formatInitialGrindDisplay,
@@ -102,8 +103,7 @@ import {
   normalizeCustomGrinderProfile,
 } from './grinders/customGrinder.js';
 import { FirstLaunchWizard } from './components/FirstLaunchWizard.jsx';
-import { ExperienceChoices } from './components/ExperienceChoices.jsx';
-import { preferredExperience, savedExperience } from './settings/experiencePreference.js';
+import { preferredExperience } from './settings/experiencePreference.js';
 import { CustomGrinderForm } from './components/CustomGrinderForm.jsx';
 import {
   shouldDeferMainShellForFirstLaunch,
@@ -126,7 +126,6 @@ import {
   isSmartScaleIntegrationActive,
   listSmartScalePickerOptions,
   normalizeSmartScaleDeviceId,
-  SMART_SCALE_MANUAL_ID,
   resolveSmartScalePickerValue,
   smartScaleActiveSummary,
 } from './settings/scalePreference.js';
@@ -161,6 +160,7 @@ import {
 } from './utils/tasteProfile.js';
 import { SettingsToggle } from './components/SettingsToggle';
 import { smoothFlowGraphs } from './settings/flowGraphPreference.js';
+import { smoothPressureGraphs } from './settings/pressureGraphPreference.js';
 import { readCachedGrindBootstrapState } from './grinders/grindControlBootstrap.js';
 import {
   isShotStartCountdownActive,
@@ -211,7 +211,7 @@ import {
   shouldNavigateToBrewAfterFirstBean,
 } from './brewGuide/guidance';
 import { buildBrewGuideDialPayload } from './brewGuide/grinderBrewGuide.js';
-import { brewGuideIntroMachineSettingsLine, brewGuideSettingsToggleDetail } from './brewGuide/copy.js';
+import { brewGuideIntroMachineSettingsLine } from './brewGuide/copy.js';
 import { APP_VERSION_LABEL } from './config/appVersion.js';
 import { PerfectShotCelebration } from './components/PerfectShotCelebration.jsx';
 import {
@@ -380,6 +380,43 @@ function containSettingsTabFocus(event) {
   }
 }
 
+const SETTINGS_SECTIONS = {
+  setup: ['My setup', 'Experience, grinder, pressure camera and scale'],
+  brew: ['Brew & Dial-In', 'Brew Guide, pre-infusion and recipe guidance'],
+  tracking: ['Tracking & graphs', 'Shot screen, graph smoothing and scale options'],
+  data: ['Data & backup', 'Back up, restore, import or export shots'],
+  appearance: ['Appearance & app', 'Choose your theme'],
+  help: ['Help & diagnostics', 'How the app works, privacy and problem reports'],
+};
+
+function observeDialNavigation(nav) {
+  if (!nav) return undefined;
+  const shell = nav.closest('[data-app-shell]');
+  const update = () => {
+    const height = nav.getBoundingClientRect().height;
+    const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    shell.style.setProperty('--dial-nav-height', `${height}px`);
+    shell.toggleAttribute('data-dial-large-text', rootFont >= 24 || height > 84);
+  };
+  update();
+  const observer = new ResizeObserver(update);
+  observer.observe(nav);
+  return () => observer.disconnect();
+}
+
+function csvImportResultText(result, preview = false) {
+  const { imported, skipped, createdBeans, errors, nicheCalibrationNotice } = result;
+  const parts = [
+    `${preview ? 'Ready to import' : 'Imported'} ${imported} shot${imported === 1 ? '' : 's'}`,
+    `${skipped} duplicate${skipped === 1 ? '' : 's'} ${preview ? 'to skip' : 'skipped'}`,
+  ];
+  if (createdBeans) parts.push(`${preview ? 'will create' : 'created'} ${createdBeans} bean${createdBeans === 1 ? '' : 's'}`);
+  if (errors.length) parts.push(`${errors.length} row${errors.length === 1 ? '' : 's'} with errors. ${errors[0].message}`);
+  if (!preview && nicheCalibrationNotice) parts.push(nicheCalibrationNotice);
+  const summary = parts.join(', ');
+  return summary.endsWith('.') ? summary : `${summary}.`;
+}
+
 export default function App() {
   const [selectedTab, setSelectedTab] = useState(null);
   const shotBackGuard = useRef(false);
@@ -403,6 +440,11 @@ export default function App() {
   }, []);
   const [darkMode, setDarkMode] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState(null);
+  const [settingsSetupOpen, setSettingsSetupOpen] = useState(false);
+  const [savingSetup, setSavingSetup] = useState(false);
+  const closeFromSectionRef = useRef(false);
+  const customGrinderSavedRef = useRef(false);
   const settingsDialogRef = useRef(null);
   useEffect(() => {
     if (!isSettingsOpen) return undefined;
@@ -414,6 +456,11 @@ export default function App() {
       }
     };
   }, [isSettingsOpen]);
+  useEffect(() => {
+    const panel = settingsDialogRef.current;
+    if (settingsSection) panel?.querySelector('h4[tabindex]')?.focus();
+    else panel?.querySelector('button:not([disabled])')?.focus();
+  }, [settingsSection, settingsSetupOpen]);
   const [usageSessionOff, setUsageSessionOff] = useState(false);
   const [usageSaving, setUsageSaving] = useState(false);
   const [usageError, setUsageError] = useState(false);
@@ -421,9 +468,6 @@ export default function App() {
   const [shotToShare, setShotToShare] = useState(null);
   const [portableShotId, setPortableShotId] = useState(null);
   const [shotCardOptions, setShotCardOptions] = useState({ brand: true, bean: false, grinder: false, date: false, notes: false, reference: false });
-  const [experienceDraft, setExperienceDraft] = useState(null);
-  const [savingExperience, setSavingExperience] = useState(false);
-  const [experienceSaveFailed, setExperienceSaveFailed] = useState(false);
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
   const [expandedShotStatsIds, setExpandedShotStatsIds] = useState(() => new Set());
 
@@ -460,13 +504,14 @@ export default function App() {
     allowUsagePageViews(usageEnabled);
     return () => allowUsagePageViews(false);
   }, [usageEnabled]);
-  const explicitExperience = savedExperience(settingsSetting);
   const experience = preferredExperience(settingsSetting);
   const showPressureTab = experience !== 'brew';
   const activeTab = selectedTab === 'pressure' && !showPressureTab
     ? 'history'
-    : selectedTab ?? (experience === 'pressure' ? 'pressure' : 'dial');
-  const brewGuideEnabled = Boolean(settingsSetting?.brewGuideEnabled);
+    : experience === 'pressure' && (selectedTab === 'dial' || selectedTab === 'brew' || selectedTab === 'beans')
+      ? 'pressure'
+      : selectedTab ?? (experience === 'pressure' ? 'pressure' : 'dial');
+  const brewGuideEnabled = experience !== 'pressure' && Boolean(settingsSetting?.brewGuideEnabled);
   const brewGuideSetupComplete = Boolean(settingsSetting?.brewGuideSetupComplete);
   const brewGuideAccessories = normalizeBrewAccessories(settingsSetting?.brewGuideAccessories);
   const brewGuidanceMode = normalizeBrewGuidanceMode(settingsSetting?.brewGuideGuidanceMode);
@@ -617,23 +662,10 @@ export default function App() {
   const [beanSaveError, setBeanSaveError] = useState('');
   const [applyRecConfirmation, setApplyRecConfirmation] = useState('');
   const [csvImportSummary, setCsvImportSummary] = useState('');
-  const csvImportInputRef = useRef(null);
+  const [csvImportPreview, setCsvImportPreview] = useState(null);
+  const [csvBusy, setCsvBusy] = useState(false);
   const [highlightGrind, setHighlightGrind] = useState(false);
   const [shotFieldHighlights, setShotFieldHighlights] = useState(EMPTY_SHOT_FIELD_HIGHLIGHTS);
-  const [setupBrewGuideEnabled, setSetupBrewGuideEnabled] = useState(true);
-  const [setupFlairEnabled, setSetupFlairEnabled] = useState(false);
-  const [setupPreInfusionEnabled, setSetupPreInfusionEnabled] = useState(false);
-  const [setupGrinderPickerValue, setSetupGrinderPickerValue] = useState('');
-  const [setupCustomGrinderDraft, setSetupCustomGrinderDraft] = useState({
-    name: '',
-    dialType: 'stepped',
-    min: 1,
-    max: 40,
-    step: 1,
-    lowerIsFiner: true,
-  });
-  const [setupUseSmartScale, setSetupUseSmartScale] = useState(false);
-  const [setupSmartScaleDeviceId, setSetupSmartScaleDeviceId] = useState(SMART_SCALE_MANUAL_ID);
   const [settingsGrinderPickerValue, setSettingsGrinderPickerValue] = useState('');
   const [settingsCustomGrinderDraft, setSettingsCustomGrinderDraft] = useState(null);
   const [customGrinderDraftDirty, setCustomGrinderDraftDirty] = useState(false);
@@ -773,6 +805,7 @@ export default function App() {
 
   const [liveWorkflowEntry, setLiveWorkflowEntry] = useState(0);
   const smoothFlow = smoothFlowGraphs(settingsSetting);
+  const smoothPressure = smoothPressureGraphs(settingsSetting);
   const timemoreScale = useTimemoreScale({
     smoothFlow,
     liveWorkflowEntry,
@@ -1098,6 +1131,24 @@ export default function App() {
     }
   }, []);
 
+  const persistManualShotFields = (edit) => {
+    if (!activeBean || dialSaveRef.current || standaloneCaptureRef.current) return;
+    const fields = {
+      time: String(actualTimeS), yieldG: String(actualYieldG), dose: String(actualDoseG),
+      taste: tasteProfile, rating: shotRating, notes, excludeFromLearning, knownIssueReason,
+      ...edit,
+    };
+    if (!fields.time && !fields.yieldG) {
+      clearManualShotDraft(manualDraftId.current);
+      manualDraftId.current = null;
+      return;
+    }
+    manualDraftId.current ??= generateId();
+    writeManualShotDraft({ ...fields, id: manualDraftId.current, beanId: activeBean.id });
+    armShotBackGuard();
+  };
+  const persistAutoStopTime = useEffectEvent((time) => persistManualShotFields({ time: String(time) }));
+
   const applyMeasuredShotYield = useCallback((yieldG) => {
     if (standaloneCaptureRef.current) {
       if (yieldG != null) setPressureDetails((details) => details.yield ? details
@@ -1251,6 +1302,7 @@ export default function App() {
       preInfusionSeconds,
     });
     setActualTimeS(shotTimes.savedExtractionS);
+    persistAutoStopTime(shotTimes.savedExtractionS);
     setTimerTicks(shotTimes.displayedTicks);
     if (standaloneCaptureRef.current) setPressureState('review');
     settleShot();
@@ -1301,6 +1353,7 @@ export default function App() {
     }
     const rounded = Math.round(extractionTicks / 10);
     setActualTimeS(rounded);
+    persistManualShotFields({ time: String(rounded) });
     if (standaloneCaptureRef.current) setPressureState('review');
     settleShot();
     return rounded;
@@ -1485,20 +1538,13 @@ export default function App() {
   ]);
 
   const handleSaveGrinderSetup = async (modelOrPicker, options = {}) => {
-    const {
-      brewGuideEnabled: brewGuideChoice,
-      flairEnabled: flairChoice,
-      preInfusionEnabled: preInfusionChoice,
-      customGrinder: customGrinderChoice,
-      smartScaleDeviceId: smartScaleChoice,
-      experiencePreference,
-    } = options;
+    const { customGrinder: customGrinderChoice, settingsPatch = {} } = options;
 
     let model = modelOrPicker;
     let customGrinderPatch = {};
     if (modelOrPicker === CUSTOM_GRINDER_PICKER_ID) {
       const normalized = normalizeCustomGrinderProfile(customGrinderChoice);
-      if (!normalized) return;
+      if (!normalized || normalized.name === UNSPECIFIED_GRINDER_ID) throw new Error('Choose a different grinder name.');
       model = normalized.name;
       customGrinderPatch = { customGrinder: normalized };
     } else if (!isCustomGrinderModel(modelOrPicker, { grinderModel: modelOrPicker, customGrinder: customGrinderChoice })) {
@@ -1533,8 +1579,6 @@ export default function App() {
         setCustomGrindValue(nextVal);
       }
     }
-    if (typeof flairChoice === 'boolean') setFlairEnabled(flairChoice);
-    if (typeof preInfusionChoice === 'boolean') setUsePreInfusion(preInfusionChoice);
     await patchGlobalSettings(db, (row) => {
       const patch = {
         grinderModel: model,
@@ -1545,52 +1589,60 @@ export default function App() {
             ? customGrinderChoice ?? row.customGrinderSetupDraft
             : undefined,
         ...customGrinderPatch,
-        ...(experiencePreference ? { experiencePreference } : {}),
-        ...(typeof brewGuideChoice === 'boolean' ? { brewGuideEnabled: brewGuideChoice } : {}),
-        ...(typeof flairChoice === 'boolean' ? { flairEnabled: flairChoice } : {}),
-        ...(typeof preInfusionChoice === 'boolean' ? { preInfusionEnabled: preInfusionChoice } : {}),
-        ...(smartScaleChoice !== undefined
-          ? { smartScaleDeviceId: normalizeSmartScaleDeviceId(smartScaleChoice) }
-          : {}),
+        ...settingsPatch,
       };
       return patch;
     });
     setGrinderModel(model);
   };
 
-  const handleFinishFirstLaunch = async (experiencePreference, { configureEquipment = false } = {}) => {
-    if (!configureEquipment) {
-      await patchGlobalSettings(db, (row) => ({
-        experiencePreference,
-        ...(experiencePreference !== 'pressure' && row.brewGuideEnabled === undefined
-          ? { brewGuideEnabled: setupBrewGuideEnabled }
-          : {}),
-      }));
-      recordUsage(usageEnabled, 'onboarding_experience', { choice: experiencePreference });
-      return;
+  const saveSetup = async (setup, editing = false) => {
+    if (editing && (shotBackLocked || timerStartingRef.current)) {
+      throw new Error('Finish the active shot before changing setup.');
     }
-    const scaleId = setupUseSmartScale
-      ? normalizeSmartScaleDeviceId(setupSmartScaleDeviceId)
-      : SMART_SCALE_MANUAL_ID;
-    await handleSaveGrinderSetup(setupGrinderPickerValue || CUSTOM_GRINDER_PICKER_ID, {
-      experiencePreference,
-      brewGuideEnabled: setupBrewGuideEnabled,
-      flairEnabled: setupFlairEnabled,
-      preInfusionEnabled: setupPreInfusionEnabled,
-      customGrinder: setupCustomGrinderDraft,
-      smartScaleDeviceId: scaleId,
-    });
-    recordUsage(usageEnabled, 'onboarding_experience', { choice: experiencePreference });
+    const experiencePreference = setup.experience;
+    const patch = { experiencePreference };
+    if (experiencePreference !== 'pressure') {
+      Object.assign(patch, {
+        brewGuideEnabled: setup.guide,
+        flairEnabled: setup.flair,
+        preInfusionEnabled: setup.preInfusion,
+        smartScaleDeviceId: normalizeSmartScaleDeviceId(setup.scale),
+        ...(setup.skill ? { setupEspressoExperience: setup.skill } : {}),
+      });
+      if (experiencePreference === 'brew' && (!editing || experience !== 'brew')) {
+        patch[LAB_CAMERA_PRESSURE_KEY] = false;
+      }
+      const unchangedGrinder = editing && setup.grinder === grinderPickerValueForSettings(settingsSetting)
+        && (setup.grinder !== CUSTOM_GRINDER_PICKER_ID
+          || setup.customGrinder === settingsSetting?.customGrinder);
+      if (unchangedGrinder) await patchGlobalSettings(db, patch);
+      else await handleSaveGrinderSetup(setup.grinder, { customGrinder: setup.customGrinder, settingsPatch: patch });
+    } else {
+      await patchGlobalSettings(db, patch);
+    }
+    if (!editing) recordUsage(usageEnabled, 'onboarding_experience', { choice: experiencePreference });
+    else {
+      setSettingsGrinderPickerValue(experiencePreference === 'pressure' ? grinderPickerValueForSettings(settingsSetting) : setup.grinder);
+      setSettingsCustomGrinderDraft(experiencePreference === 'pressure' ? settingsSetting?.customGrinder : setup.customGrinder);
+      if (experiencePreference !== experience) setActiveTab(experiencePreference === 'pressure' ? 'pressure' : 'dial');
+      else if (activeTab === 'brew' && !setup.guide) setActiveTab('dial');
+      requestCloseSetup(true);
+    }
   };
 
   const openSettings = () => {
     if (pressureState !== 'idle' || (dialShotPending && !timerRunning)) return;
-    setExperienceDraft(null);
-    setExperienceSaveFailed(false);
+    closeFromSectionRef.current = false;
+    customGrinderSavedRef.current = false;
+    setSettingsSection(null);
+    setSettingsSetupOpen(false);
     setSettingsGrinderPickerValue(grinderPickerValueForSettings(settingsSetting));
-    setSettingsCustomGrinderDraft(settingsSetting?.customGrinder ?? setupCustomGrinderDraft);
+    setSettingsCustomGrinderDraft(settingsSetting?.customGrinder ?? null);
     setCustomGrinderDraftDirty(false);
     setCustomGrinderSaveFailed(false);
+    setCsvImportPreview(null);
+    setCsvImportSummary('');
     setIsSettingsOpen(true);
   };
 
@@ -1600,8 +1652,7 @@ export default function App() {
   const settingsCustomGrinderSelected = settingsGrinderPickerValue === CUSTOM_GRINDER_PICKER_ID;
   const invalidCustomGrinderDraft = settingsCustomGrinderSelected
     && !isCustomGrinderFormValid(settingsCustomGrinderDraft);
-  const settingsHaveDraft = Boolean(experienceDraft && experienceDraft !== experience)
-    || (settingsCustomGrinderSelected && customGrinderDraftDirty);
+  const settingsHaveDraft = settingsCustomGrinderSelected && customGrinderDraftDirty;
   const shotBackLocked = experienceSwitchLocked || dialSaving || brewGuideTimerActive
     || (activeTab === 'dial' && dialHasMeasurements);
   const canExitBrewGuideStartup = activeTab === 'brew' && brewGuideTimerActive
@@ -1609,22 +1660,10 @@ export default function App() {
 
   const persistManualShotEdit = (edit) => {
     const measurementEdit = 'time' in edit || 'yieldG' in edit;
-    if (!activeBean || dialSaveRef.current || experienceSwitchLocked || timerStartingRef.current
+    if (timerRunning || timerStartingRef.current || shotCountdownValue != null
       || (!measurementEdit && !manualDraftId.current)) return;
-    const fields = {
-      time: String(actualTimeS), yieldG: String(actualYieldG), dose: String(actualDoseG),
-      taste: tasteProfile, rating: shotRating, notes, excludeFromLearning, knownIssueReason,
-      ...edit,
-    };
-    if (!fields.time && !fields.yieldG) {
-      clearManualShotDraft(manualDraftId.current);
-      manualDraftId.current = null;
-      return;
-    }
-    // Commit in the input event. The browser can close before React runs effects.
-    manualDraftId.current ??= generateId();
-    writeManualShotDraft({ ...fields, id: manualDraftId.current, beanId: activeBean.id });
-    if (measurementEdit) armShotBackGuard();
+    // Write during the input event so process death or reload cannot race an effect.
+    persistManualShotFields(edit);
   };
 
   useLayoutEffect(() => {
@@ -1647,6 +1686,7 @@ export default function App() {
   });
   const validNavigationTab = (tab, context) => {
     if (tab === 'pressure' && !context.showPressureTab) return 'dial';
+    if (context.experience === 'pressure' && !['pressure', 'history', 'stats'].includes(tab)) return 'pressure';
     if (tab === 'brew' && !context.brewGuideEnabled) return 'dial';
     return ['dial', 'pressure', 'brew', 'beans', 'history', 'stats'].includes(tab) ? tab : 'dial';
   };
@@ -1734,6 +1774,14 @@ export default function App() {
       const nav = navigationRef.current;
       const context = navigationContextRef.current;
       if (!nav.initialized) return;
+      if (context.overlay) {
+        if (event.state?.overlay || !nav.pending) return;
+        const next = validNavigationTab(nav.pending, context);
+        nav.pending = null;
+        window.history.replaceState({ ...window.history.state, dialTab: next }, '');
+        setSelectedTab(next);
+        return;
+      }
       if (shotBackGuard.current && !event.state?.shotBackGuard) {
         // Restore synchronously so successive Back presses cannot reach the prior page.
         window.history.pushState({ ...event.state, dialTab: context.activeTab, shotBackGuard: true }, '');
@@ -1763,31 +1811,56 @@ export default function App() {
       }
       setSelectedTab(next);
     };
+    const protectShotOnAndroidBack = (event) => {
+      const context = navigationContextRef.current;
+      if (context.locked && !context.overlay) event.preventDefault();
+    };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    document.addEventListener('dialin-android-back', protectShotOnAndroidBack);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      document.removeEventListener('dialin-android-back', protectShotOnAndroidBack);
+    };
   }, []);
-  useOverlayHistoryClose(isSettingsOpen, () => setIsSettingsOpen(false));
-
-  const saveAndCloseSettings = async () => {
-    if (savingCustomGrinder || invalidCustomGrinderDraft) return;
-    setExperienceSaveFailed(false);
-    if (experienceDraft && experienceDraft !== experience) {
-      if (experienceSwitchLocked || timerStartingRef.current) return;
-      setSavingExperience(true);
-      try {
-        await patchGlobalSettings(db, { experiencePreference: experienceDraft });
-        if (experienceDraft === 'pressure') setActiveTab('pressure');
-        else if (experienceDraft === 'brew' && activeTab === 'pressure') setActiveTab('history');
-      } catch {
-        setExperienceSaveFailed(true);
-        return;
-      } finally {
-        setSavingExperience(false);
-      }
-    }
-    if (settingsCustomGrinderSelected && customGrinderDraftDirty
-      && !(await handleSaveCustomGrinderFromSettings())) return;
+  const requestCloseSettings = useOverlayHistoryClose(isSettingsOpen, () => {
+    if ((savingCustomGrinder && !customGrinderSavedRef.current) || savingSetup || csvBusy) return false;
+    if (settingsHaveDraft && !customGrinderSavedRef.current && !window.confirm('Discard unsaved custom grinder changes?')) return false;
+    customGrinderSavedRef.current = false;
     setIsSettingsOpen(false);
+    setSettingsSection(null);
+  });
+  const requestCloseSection = useOverlayHistoryClose(isSettingsOpen && Boolean(settingsSection), () => {
+    if (csvBusy || (savingCustomGrinder && !customGrinderSavedRef.current)) {
+      closeFromSectionRef.current = false;
+      return false;
+    }
+    setSettingsSection(null);
+    if (closeFromSectionRef.current) {
+      closeFromSectionRef.current = false;
+      requestCloseSettings();
+    }
+  });
+  const setupSavedRef = useRef(false);
+  const setupDirtyRef = useRef(false);
+  const closeSetupHistory = useOverlayHistoryClose(isSettingsOpen && settingsSetupOpen, () => {
+    if (savingSetup && !setupSavedRef.current) return false;
+    if (setupDirtyRef.current && !setupSavedRef.current && !window.confirm('Discard unsaved setup changes?')) return false;
+    setupSavedRef.current = false;
+    setupDirtyRef.current = false;
+    setSettingsSetupOpen(false);
+  });
+  const requestCloseSetup = (saved = false) => {
+    setupSavedRef.current = saved;
+    closeSetupHistory();
+  };
+  const requestCloseHelp = useOverlayHistoryClose(isHowItWorksOpen, () => setIsHowItWorksOpen(false));
+  const requestCloseReset = useOverlayHistoryClose(showResetConfirm, () => setShowResetConfirm(false));
+  const closeSettings = () => {
+    if (!settingsSection) requestCloseSettings();
+    else {
+      closeFromSectionRef.current = true;
+      requestCloseSection();
+    }
   };
 
   const handleSettingsCustomGrinderDraftChange = (draft) => {
@@ -1796,16 +1869,27 @@ export default function App() {
   };
 
   const handleSettingsGrinderPickerChange = async (pickerValue) => {
+    if (settingsHaveDraft && !window.confirm('Discard unsaved custom grinder changes?')) return;
     setSettingsGrinderPickerValue(pickerValue);
+    setCustomGrinderSaveFailed(false);
     if (pickerValue === CUSTOM_GRINDER_PICKER_ID) {
       setCustomGrinderDraftDirty(true);
       return;
     }
-    await handleSaveGrinderSetup(pickerValue);
+    setSavingCustomGrinder(true);
+    try {
+      await handleSaveGrinderSetup(pickerValue);
+      setCustomGrinderDraftDirty(false);
+    } catch {
+      setSettingsGrinderPickerValue(grinderPickerValueForSettings(settingsSetting));
+      setCustomGrinderSaveFailed(true);
+    } finally {
+      setSavingCustomGrinder(false);
+    }
   };
 
   const handleSaveCustomGrinderFromSettings = async () => {
-    if (savingCustomGrinder || invalidCustomGrinderDraft) return false;
+    if (shotBackLocked || savingCustomGrinder || invalidCustomGrinderDraft) return false;
     setSavingCustomGrinder(true);
     setCustomGrinderSaveFailed(false);
     try {
@@ -2511,7 +2595,8 @@ export default function App() {
       return;
     }
 
-    const recommendationFollowed = resolveRecommendationFollowedForSave({
+    const hasLogGrinder = logGrinderModel !== UNSPECIFIED_GRINDER_ID;
+    const recommendationFollowed = hasLogGrinder ? resolveRecommendationFollowedForSave({
       displayedRecommendation: displayedDialInRecRef.current,
       grinderModel: logGrinderModel,
       settings: appSettings,
@@ -2522,7 +2607,7 @@ export default function App() {
         nicheZeroSetting: finalNicheZero,
         customGrindValue: finalCustomGrind,
       },
-    });
+    }) : null;
 
     const lastShotGrind = lastLearningShot ? {
       setteMacro: lastLearningShot.setteMacro,
@@ -2547,7 +2632,7 @@ export default function App() {
       labPressureShotMetrics,
     });
 
-    const rec = calculateRecommendation(
+    const rec = hasLogGrinder ? calculateRecommendation(
       { 
         beanId: activeBean.id,
         grinderModel: logGrinderModel,
@@ -2573,7 +2658,7 @@ export default function App() {
         settings: appSettings,
         grinderLearningShots: filterShotsForGrinderModelLearning(shots, logGrinderModel),
       }
-    );
+    ) : null;
 
     const draftId = manualDraftId.current;
     const shotRecord = {
@@ -2639,24 +2724,26 @@ export default function App() {
       }
       setLastSavedShotId(persistedId);
       try {
-        const displayHoldClear = clearRecommendationCardDisplayHoldPatch(
-          appSettings,
-          activeBean.id,
-          logGrinderModel
-        );
-        if (Object.keys(displayHoldClear).length > 0) {
-          await patchGlobalSettings(db, displayHoldClear);
+        if (hasLogGrinder) {
+          const displayHoldClear = clearRecommendationCardDisplayHoldPatch(
+            appSettings,
+            activeBean.id,
+            logGrinderModel
+          );
+          if (Object.keys(displayHoldClear).length > 0) {
+            await patchGlobalSettings(db, displayHoldClear);
+          }
+          await persistGrindUiToSettings(
+            logGrinderModel,
+            grindUiSnapshotFromControls({
+              setteMacro: finalMacro,
+              setteMicro: finalMicro,
+              sunbeamSetting: finalSunbeam,
+              nicheZeroSetting: finalNicheZero,
+              customGrindValue: finalCustomGrind,
+            })
+          );
         }
-        await persistGrindUiToSettings(
-          logGrinderModel,
-          grindUiSnapshotFromControls({
-            setteMacro: finalMacro,
-            setteMicro: finalMicro,
-            sunbeamSetting: finalSunbeam,
-            nicheZeroSetting: finalNicheZero,
-            customGrindValue: finalCustomGrind,
-          })
-        );
       } catch (err) {
         console.warn('Shot saved but grind preferences could not be updated:', err);
       }
@@ -2712,13 +2799,14 @@ export default function App() {
     lastLoggedShot && activeRecipe
       ? classifyShotOutcome(lastLoggedShot, recipeContextForShot(lastLoggedShot, activeRecipe))
       : null;
-  const beanShotsForGrinder = activeBean
+  const hasDialGrinder = grinderModel !== UNSPECIFIED_GRINDER_ID;
+  const beanShotsForGrinder = activeBean && hasDialGrinder
     ? filterShotsForGrinderLearning(shots, { beanId: activeBean.id, grinderModel })
     : [];
-  const grinderShotsForLearning = grinderModel
+  const grinderShotsForLearning = grinderModel && hasDialGrinder
     ? filterShotsForGrinderModelLearning(shots, grinderModel)
     : [];
-  const dynamicRec = getDialRecommendation({
+  const dynamicRec = hasDialGrinder ? getDialRecommendation({
     lastLoggedShot,
     lastLearningShot,
     activeBean,
@@ -2728,7 +2816,7 @@ export default function App() {
     grinderModel,
     flairEnabled,
     settings: appSettings,
-  });
+  }) : null;
   const nicheLearningBlocksEvidence =
     isNicheZeroGrinderModel(grinderModel)
     && Boolean(dynamicRec?.nicheLearningNote)
@@ -2746,7 +2834,7 @@ export default function App() {
         ? 'decaf-history'
         : 'roast-baseline';
   const decafNote = decafNoteSource ? decafContextNote(activeBean, decafNoteSource) : null;
-  const initialGrindSetting = activeBean && grinderModel && beanShotsForGrinder.length === 0
+  const initialGrindSetting = activeBean && grinderModel && hasDialGrinder && beanShotsForGrinder.length === 0
     ? getInitialGrindRecommendation(
         grinderModel,
         activeBean.roastType,
@@ -2798,7 +2886,7 @@ export default function App() {
     return 15;
   })();
 
-  const currentGrindLabel = formatCurrentGrindLabel(
+  const currentGrindLabel = hasDialGrinder ? formatCurrentGrindLabel(
     grinderModel,
     {
       setteMacro,
@@ -2808,7 +2896,7 @@ export default function App() {
       customGrindValue: effectiveCustomGrindValue,
     },
     appSettings
-  );
+  ) : '';
 
   const basketAdjustmentBasis = buildBasketAdjustmentBasisRec(dynamicRec, grinderModel, {
     initialGrindSetting,
@@ -2929,51 +3017,77 @@ export default function App() {
   };
 
   const exportDataCSV = async () => {
-    const [allShots, allBeans, allRecipes] = await Promise.all([
-      db.shots.orderBy('timestamp').reverse().toArray(),
-      db.beans.toArray(),
-      db.recipes.toArray(),
-    ]);
-    const rows = buildShotsCsvRows(allShots.filter((shot) => !isStandalonePressureShot(shot)), {
-      beans: allBeans,
-      recipes: allRecipes,
-      formatShotGrindForHistory: (shot) => formatShotGrindForHistory(shot, appSettings),
-      normalizeTasteProfile,
-      formatRecFollowedForCsv,
-      knownIssueReasonLabel,
-    });
-    const csvText = buildShotsCsvContent(SHOT_CSV_HEADERS, rows);
-    downloadCsvFile(`espresso_shots_${new Date().toISOString().slice(0, 10)}.csv`, csvText);
+    if (csvBusy) return;
+    setCsvBusy(true);
+    setCsvImportSummary('');
+    try {
+      const [allShots, allBeans, allRecipes] = await Promise.all([
+        db.shots.orderBy('timestamp').reverse().toArray(),
+        db.beans.toArray(),
+        db.recipes.toArray(),
+      ]);
+      const rows = buildShotsCsvRows(allShots.filter((shot) => !isStandalonePressureShot(shot)), {
+        beans: allBeans,
+        recipes: allRecipes,
+        formatShotGrindForHistory: (shot) => formatShotGrindForHistory(shot, appSettings),
+        normalizeTasteProfile,
+        formatRecFollowedForCsv,
+        knownIssueReasonLabel,
+      });
+      const csvText = buildShotsCsvContent(SHOT_CSV_HEADERS, rows);
+      const filename = `espresso_shots_${new Date().toISOString().slice(0, 10)}.csv`;
+      if (isAndroidApp) {
+        const file = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+        const receipt = await saveAndroidFile(file, filename);
+        setCsvImportSummary(receipt.cancelled ? 'CSV export cancelled.' : `Saved ${receipt.filename || filename}.`);
+      } else {
+        downloadCsvFile(filename, csvText);
+        setCsvImportSummary('CSV download requested. Check Downloads.');
+      }
+    } catch (error) {
+      setCsvImportSummary(error?.message || 'Could not export CSV. Check storage and try again.');
+    } finally {
+      setCsvBusy(false);
+    }
   };
+
+  const reviewOrImportCsv = async (csvText, preview) => {
+    setCsvBusy(true);
+    setCsvImportSummary('');
+    try {
+      const result = await importShotsFromCsv(db, csvText, { settings: appSettings, preview });
+      if (preview && result.imported > 0) setCsvImportPreview({ csvText, result });
+      else {
+        setCsvImportPreview(null);
+        setCsvImportSummary(csvImportResultText(result));
+        if (!preview && result.imported > 0) {
+          void patchBrewGuidanceSettings({ brewGuideGraduationSuppressed: true });
+        }
+      }
+    } catch (error) {
+      setCsvImportSummary(error?.message || 'Import failed.');
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const unavailable = () => setCsvImportSummary('Android Files is unavailable. Enable a document picker and try again.');
+    document.addEventListener('dialin-csv-picker-unavailable', unavailable);
+    return () => document.removeEventListener('dialin-csv-picker-unavailable', unavailable);
+  }, []);
 
   const handleImportCsvFile = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || csvBusy) return;
+    setCsvBusy(true);
+    setCsvImportPreview(null);
     try {
-      const csvText = await file.text();
-      const result = await importShotsFromCsv(db, csvText, { settings: appSettings });
-      const errorCount = result.errors.length;
-      const parts = [
-        `Imported ${result.imported} shot${result.imported === 1 ? '' : 's'}`,
-        `skipped ${result.skipped} duplicate${result.skipped === 1 ? '' : 's'}`,
-      ];
-      if (result.createdBeans > 0) {
-        parts.push(`created ${result.createdBeans} bean${result.createdBeans === 1 ? '' : 's'}`);
-      }
-      if (errorCount > 0) {
-        parts.push(`${errorCount} row${errorCount === 1 ? '' : 's'} with errors`);
-      }
-      if (result.nicheCalibrationNotice) {
-        parts.push(result.nicheCalibrationNotice);
-      }
-      const summary = parts.join(', ');
-      setCsvImportSummary(summary.endsWith('.') ? summary : `${summary}.`);
-      void patchBrewGuidanceSettings({ brewGuideGraduationSuppressed: true });
-      window.setTimeout(() => setCsvImportSummary(''), 8000);
-    } catch (err) {
-      setCsvImportSummary(err?.message || 'Import failed.');
-      window.setTimeout(() => setCsvImportSummary(''), 8000);
+      await reviewOrImportCsv(await file.text(), true);
+    } catch {
+      setCsvImportSummary('Could not read the selected file. Save it locally and try again.');
+      setCsvBusy(false);
     }
   };
 
@@ -3104,26 +3218,7 @@ export default function App() {
 
   if (showFirstLaunchWizard) {
     if (!firstLaunchDataLoaded) return null;
-    return (
-      <FirstLaunchWizard
-        ui={ui}
-        grinderPickerValue={setupGrinderPickerValue}
-        onGrinderPickerChange={setSetupGrinderPickerValue}
-        customGrinderDraft={setupCustomGrinderDraft}
-        onCustomGrinderDraftChange={setSetupCustomGrinderDraft}
-        smartScaleDeviceId={setupSmartScaleDeviceId}
-        onSmartScaleChange={setSetupSmartScaleDeviceId}
-        useSmartScale={setupUseSmartScale}
-        onUseSmartScaleChange={setSetupUseSmartScale}
-        setupFlairEnabled={setupFlairEnabled}
-        onSetupFlairChange={setSetupFlairEnabled}
-        setupPreInfusionEnabled={setupPreInfusionEnabled}
-        onSetupPreInfusionChange={setSetupPreInfusionEnabled}
-        setupBrewGuideEnabled={setupBrewGuideEnabled}
-        onSetupBrewGuideChange={setSetupBrewGuideEnabled}
-        onComplete={(next, options) => handleFinishFirstLaunch(next, options)}
-      />
-    );
+    return <FirstLaunchWizard ui={ui} onComplete={saveSetup} />;
   }
 
   const savedShotNotice = lastSavedShotId != null && historyShots.some((shot) => shot.id === lastSavedShotId) && !timerRunning && !dialShotPending && pressureState === 'idle' && (
@@ -3167,7 +3262,7 @@ export default function App() {
       onLabShotReplayStored={refreshLabReplayShotId}
       usageEnabled={usageEnabled}
     >
-    <div className={`min-h-screen ${ui.page} relative`}>
+    <div data-app-shell className={`min-h-screen ${ui.page} relative`}>
       <LabPressurePreShotConfirm
         open={labZeroConfirmOpen}
         ui={ui}
@@ -3312,7 +3407,7 @@ export default function App() {
       {/* Main scrollable content — padded for fixed bottom nav (+ log bar on dial) */}
       <div className={`max-w-xl mx-auto px-4 pt-5 ${
         activeTab === 'dial' && activeBeansList.length > 0
-          ? 'pb-40'
+          ? 'dial-form-content pb-40'
           : activeTab === 'beans'
             ? 'pb-32'
             : 'pb-24'
@@ -3341,7 +3436,7 @@ export default function App() {
             <button
               onClick={openSettings}
               disabled={pressureState !== 'idle' || (dialShotPending && !timerRunning) || dialSaving}
-              className={`p-2 ${ui.ghostBtn} hover:text-[#c88a4b] transition-colors`}
+              className={`hit-target hit-target-y p-2 ${ui.ghostBtn} hover:text-[#c88a4b] transition-colors`}
               title="Settings"
             >
               <Settings className="w-5 h-5" />
@@ -3497,7 +3592,7 @@ export default function App() {
                 </div>
 
                 {/* ── GRIND ADJUSTMENT HERO ───────────────────────────── */}
-                <div ref={recommendationRef} data-testid="grind-adjustment-card" className={`${ui.card} p-4 rounded-2xl space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.28)]`}>
+                {hasDialGrinder ? <div ref={recommendationRef} data-testid="grind-adjustment-card" className={`${ui.card} p-4 rounded-2xl space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.28)]`}>
                   <div className="flex justify-between items-center">
                     <p className={`text-[10px] font-bold uppercase tracking-[0.22em] ${ui.accentText}`}>Grind adjustment</p>
                     <span className={`text-[10px] ${ui.muted} tabular-nums`}>
@@ -3613,7 +3708,12 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                </div>
+                </div> : (
+                  <div className={`${ui.card} p-4 rounded-2xl text-sm ${ui.sub}`}>
+                    <p>Shots are logged without a grinder. Choose a grinder in My setup to get recommendations for future shots.</p>
+                    <button type="button" onClick={() => openSettings()} className={`min-h-11 font-semibold ${ui.accentText}`}>Open Settings</button>
+                  </div>
+                )}
 
                 {basketChangePromptOpen && (
                   <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-4 bg-black/70">
@@ -3760,6 +3860,7 @@ export default function App() {
                         transportKind={timemoreScale.transportKind}
                         onTransportKindChange={timemoreScale.setTransportKind}
                         connectStatus={timemoreScale.connectStatus}
+                        connectError={timemoreScale.connectError}
                         isConnected={timemoreScale.isConnected}
                         liveWeightG={timemoreScale.liveWeightG}
                         batteryPercent={timemoreScale.batteryPercent}
@@ -3792,7 +3893,7 @@ export default function App() {
                   </div>
 
                   {/* Grind setting */}
-                  <div ref={grindSettingsRef} className={`${ui.card} p-4 rounded-2xl transition-all duration-300 ${highlightGrind ? 'ring-2 ring-[#c88a4b] border-[#c88a4b]/60' : ''}`}>
+                  {hasDialGrinder && <div ref={grindSettingsRef} className={`${ui.card} p-4 rounded-2xl transition-all duration-300 ${highlightGrind ? 'ring-2 ring-[#c88a4b] border-[#c88a4b]/60' : ''}`}>
                     <div className="flex justify-between items-center mb-3">
                       <p className={`text-[10px] uppercase tracking-widest ${ui.muted}`}>Grind setting used</p>
                       <span className={`text-[10px] ${ui.accentText} font-semibold`}>{grinderModel}</span>
@@ -3831,7 +3932,7 @@ export default function App() {
                         {wasPurged ? 'Yes — Purged' : 'No — Unpurged ⚠️'}
                       </button>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Dose / Yield / Time */}
                   <div className="grid grid-cols-3 gap-2">
@@ -3839,8 +3940,9 @@ export default function App() {
                       ref={doseInputRef}
                       className={`${ui.card} p-3 rounded-2xl transition-all duration-300 ${shotFieldAttentionClass(shotFieldHighlights.dose)}`}
                     >
-                      <label className={`${ui.fieldLabel} block mb-2`}>Dose (g)</label>
+                      <label htmlFor="shot-dose" className={`${ui.fieldLabel} block mb-2`}>Dose (g)</label>
                       <input
+                        id="shot-dose"
                         type="number" step="any"
                         {...fieldErrorAttributes('shot-dose', shotFieldHighlights.dose)}
                         value={actualDoseG}
@@ -4045,7 +4147,7 @@ export default function App() {
                   </div>
 
                   {/* Submit — fixed above tab bar */}
-                  <div className={`fixed bottom-[4.25rem] left-0 right-0 p-3 ${ui.dock} backdrop-blur z-40`}>
+                  <div className={`dial-log-dock fixed bottom-[4.25rem] left-0 right-0 p-3 ${ui.dock} backdrop-blur z-40`}>
                     <div className="max-w-xl mx-auto">
                       {savedShotNotice}
                       <button
@@ -4053,7 +4155,7 @@ export default function App() {
                         disabled={yieldSettleActive || timerRunning || dialSaving}
                         className="w-full bg-[#c88a4b] hover:bg-[#e0a660] text-[#121110] font-black py-4 rounded-xl shadow-lg transition-colors text-sm tracking-wide disabled:opacity-60"
                       >
-                        {dialSaving ? 'Saving shot…' : 'Log shot & calculate grind adjustment'}
+                        {dialSaving ? 'Saving shot…' : hasDialGrinder ? 'Log shot & calculate grind adjustment' : 'Log shot'}
                       </button>
                     </div>
                   </div>
@@ -4630,7 +4732,7 @@ export default function App() {
                         ))}
                       </div>
                     )}
-                    {hasPhysicalShotChart(s) && <HistoryShotChart shot={s} ui={ui} smoothFlow={smoothFlow} />}
+                    {hasPhysicalShotChart(s) && <HistoryShotChart shot={s} ui={ui} smoothFlow={smoothFlow} smoothPressure={smoothPressure} />}
                     <div className="flex flex-wrap justify-end gap-3">
                       <button type="button" aria-label="Favourite shot" aria-pressed={favourite}
                         title={favourite ? 'Remove from favourites' : 'Add to favourites'}
@@ -4677,7 +4779,7 @@ export default function App() {
                       </div>
                     )}
 
-                    <ShotProfile shot={s} ui={ui} referenceShot={referenceShot} smoothFlow={smoothFlow}
+                    <ShotProfile shot={s} ui={ui} referenceShot={referenceShot} smoothFlow={smoothFlow} smoothPressure={smoothPressure}
                       onRatingChange={(rating) => saveShotTasteRating(db, s.id, rating)}
                       onOpenBeanConsistency={referenceEligible ? () => showBeanConsistency(bean.id) : null}
                       referenceDate={referenceShot ? formatShotWhen(referenceShot.timestamp) : null}
@@ -4693,7 +4795,7 @@ export default function App() {
                       )}
                     </div>
 
-                    {statsForNerdsEnabled && (
+                    {statsForNerdsEnabled && s.grinderModel !== UNSPECIFIED_GRINDER_ID && (
                       <div className="pt-1">
                         <button
                           type="button"
@@ -4870,7 +4972,7 @@ export default function App() {
           </div>
         )}
 
-        <HowItWorksModal open={isHowItWorksOpen} onClose={() => setIsHowItWorksOpen(false)} ui={ui} />
+        <HowItWorksModal open={isHowItWorksOpen} onClose={requestCloseHelp} ui={ui} />
         <BrewGuideIntroModal
           open={activeTab === 'brew' && showBrewGuideIntro}
           onContinue={handleDismissBrewGuideIntro}
@@ -4880,437 +4982,534 @@ export default function App() {
 
         {isSettingsOpen && (
           <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center p-4 pb-24 sm:pb-4 z-50">
-            <div role="dialog" aria-modal="true" aria-labelledby="preferences-title" ref={settingsDialogRef} onKeyDown={containSettingsTabFocus} className={`${ui.card} rounded-2xl max-w-sm w-full shadow-xl max-h-[min(85dvh,calc(100dvh-7rem))] flex flex-col overflow-hidden`}>
-              <div className={`flex items-center justify-between border-b p-6 pb-3 shrink-0 ${ui.modalDivider}`}>
+            <div role="dialog" aria-modal="true" aria-labelledby="preferences-title" ref={settingsDialogRef}
+              onKeyDown={containSettingsTabFocus} inert={isHowItWorksOpen || showResetConfirm}
+              className={`${ui.card} rounded-2xl max-w-sm w-full shadow-xl max-h-[min(85dvh,calc(100dvh-7rem))] flex flex-col overflow-hidden`}>
+              <div className={`flex items-center justify-between gap-2 border-b p-6 pb-3 shrink-0 ${ui.modalDivider}`}>
                 <div className="flex items-center gap-2">
-                  <Sliders className={`w-5 h-5 ${ui.accentText}`} />
+                  <Sliders className={`w-5 h-5 shrink-0 ${ui.accentText}`} />
                   <h3 id="preferences-title" className={`text-base font-bold ${ui.text}`}>Preferences & Settings</h3>
                 </div>
-                <button type="button" aria-label="Close settings" disabled={savingExperience || savingCustomGrinder} onClick={() => setIsSettingsOpen(false)} className={`${ui.ghostBtn} min-h-11 min-w-11 px-2 text-sm font-bold`}>{settingsHaveDraft ? 'Close' : 'Done'}</button>
+                {!settingsSetupOpen && <button type="button" aria-label="Close settings"
+                  disabled={csvBusy || savingCustomGrinder} onClick={closeSettings}
+                  className={`${ui.ghostBtn} min-h-12 min-w-12 px-2 text-sm font-bold`}>Done</button>}
               </div>
 
-              <div className="space-y-4 text-xs overflow-y-auto flex-1 px-6 py-4">
-                <p className={ui.muted}>Most settings save automatically. Use Save & Close for experience and custom grinder changes. Save custom grinder also saves the grinder while Settings stays open.</p>
-                <ExperienceChoices value={experienceDraft ?? experience} onChange={setExperienceDraft} ui={ui} legend="Preferred experience" disabled={savingExperience || experienceSwitchLocked || dialSaving} />
-                <details className={`${ui.cardInset} rounded-xl p-3 space-y-3`} open={explicitExperience !== 'brew' || labCameraPressureEnabled}>
-                  <summary className={`cursor-pointer min-h-8 font-bold ${ui.text}`}>Advanced camera pressure</summary>
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Pressure from camera (beta)</span>
-                      <span className={`text-[10px] ${ui.muted}`}>
-                        Experimental camera-only Flair gauge reading on the shot screen. Display smoothing only; raw
-                        samples are stored with logged shots.
-                      </span>
-                      {labCameraPressureEnabled && (
-                        <div className="mt-2">
-                          <ShotLabPressureIntegration variant="settings-hint" ui={ui} />
-                        </div>
-                      )}
+              <div key={settingsSetupOpen ? 'change-setup' : settingsSection ?? 'home'}
+                className="space-y-4 text-xs overflow-y-auto flex-1 px-6 py-4">
+                {settingsSetupOpen ? (
+                  <>
+                    <h4 tabIndex={-1} className={`text-base font-bold ${ui.text}`}>Change my setup</h4>
+                    <FirstLaunchWizard ui={ui}
+                      initial={{
+                        experience,
+                        grinder: settingsSetting?.grinderModel || settingsSetting?.customGrinder
+                          ? grinderPickerValueForSettings(settingsSetting) : '',
+                        customGrinder: settingsSetting?.customGrinder,
+                        guide: settingsSetting?.brewGuideEnabled ?? true,
+                        skill: settingsSetting?.setupEspressoExperience,
+                        guideExplicit: settingsSetting?.brewGuideEnabled !== undefined,
+                        scale: normalizeSmartScaleDeviceId(settingsSetting?.smartScaleDeviceId),
+                        preInfusion: usePreInfusion,
+                        flair: flairEnabled,
+                      }}
+                      onCancel={() => requestCloseSetup()}
+                      onSavingChange={setSavingSetup}
+                      onEdit={() => { setupDirtyRef.current = true; }}
+                      onComplete={(setup) => saveSetup(setup, true)} />
+                  </>
+                ) : !settingsSection ? (
+                  <>
+                    <p className={ui.sub}>Toggles and selections save as you go. Setup and custom grinder edits have their own Save buttons.</p>
+                    <div className="space-y-2">
+                      {Object.entries(SETTINGS_SECTIONS).filter(([id]) => experience !== 'pressure' || id !== 'brew')
+                        .map(([id, [label, description]]) => (
+                          <button type="button" key={id} aria-label={label} aria-describedby={`settings-section-${id}`}
+                            onClick={() => setSettingsSection(id)}
+                            className={`w-full min-h-12 text-left rounded-xl p-3 ${ui.secondaryBtn}`}>
+                            <span className={`block text-sm font-bold ${ui.text}`}>{label}</span>
+                            <span id={`settings-section-${id}`} className={`block ${ui.sub}`}>{description}</span>
+                          </button>
+                        ))}
                     </div>
-                    <SettingsToggle
-                      checked={labCameraPressureEnabled}
-                      onChange={handleToggleLabCameraPressure}
-                      label="Pressure from camera (beta)"
-                    />
-                  </div>
-                  {labCameraPressureEnabled && (
-                    <>
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <span className={`font-bold block ${ui.text}`}>Gauge setup camera preview</span>
-                        <span className={`text-[10px] ${ui.muted}`}>
-                          Preview during calibration and weighing. Customise the live shot camera above.
-                        </span>
-                      </div>
-                      <SettingsToggle
-                        checked={settingsSetting?.[LAB_PRESSURE_CAMERA_PREVIEW_KEY] === true}
-                        onChange={handleToggleLabPressurePreview}
-                        label="Gauge setup camera preview"
-                      />
-                    </div>
-                    {import.meta.env.DEV && <div>
-                      <span className={`font-bold block ${ui.text}`}>Pressure reader</span>
-                      <span className={`text-[10px] ${ui.muted}`}>
-                        Current uses the 5 and 10 taps. v4.13.21 uses the previous scale and v4.13.17 uses the previous tracker.
-                      </span>
-                      <select
-                        value={
-                          settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_LEGACY
-                          || settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_BLOCKER
-                          || settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_SCALE
-                            ? settingsSetting[LAB_PRESSURE_READER_KEY]
-                            : 'current'
-                        }
-                        onChange={(e) => handleLabPressureReader(e.target.value)}
-                        className={`mt-2 w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
-                      >
-                        <option value="current">Current</option>
-                        <option value={LAB_PRESSURE_READER_SCALE}>v4.13.21</option>
-                        <option value={LAB_PRESSURE_READER_BLOCKER}>v4.13.20</option>
-                        <option value={LAB_PRESSURE_READER_LEGACY}>v4.13.17</option>
-                      </select>
-                    </div>}
-                    </>
-                  )}
-                </details>
-                <details className={`${ui.cardInset} rounded-xl p-3`} open={explicitExperience !== 'brew' || labCameraPressureEnabled}>
-                  <summary className={`cursor-pointer min-h-8 font-bold ${ui.text}`}>Shot screen customisation</summary>
-                  <div className="pt-2">
-                    <ShotScreenCustomizer settings={settingsSetting} ui={ui} onPatch={(patch) => { void patchGlobalSettings(db, patch); }} />
-                  </div>
-                </details>
-                <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
-                  <label className={`block ${ui.fieldLabel}`}>Primary grinder</label>
-                  <select
-                    disabled={savingCustomGrinder}
-                    value={settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting)}
-                    onChange={(e) => { void handleSettingsGrinderPickerChange(e.target.value); }}
-                    className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
-                  >
-                    {listGrinderPickerOptions().map((option) => (
-                      <option key={option.id} value={option.id}>{option.label}</option>
-                    ))}
-                  </select>
-                  {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
-                    === NICHE_ZERO_GRINDER_ID && (
-                    <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                      <p className={`text-[10px] font-bold uppercase tracking-wide ${ui.muted}`}>Niche Zero dial calibration</p>
-                      <label className={`block ${ui.fieldLabel}`}>Dial zero offset (optional)</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={settingsSetting?.nicheZeroDialZeroOffset ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          void patchBrewGuidanceSettings({
-                            nicheZeroDialZeroOffset: raw === '' ? undefined : Number(raw),
-                          });
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={requestCloseSection} disabled={csvBusy || savingCustomGrinder}
+                      className={`min-h-12 text-sm font-semibold ${ui.accentText}`}>Back to Settings</button>
+                    <h4 tabIndex={-1} className={`text-base font-bold ${ui.text}`}>{SETTINGS_SECTIONS[settingsSection][0]}</h4>
+                    {settingsSection === 'setup' && <>
+                      <button type="button" disabled={shotBackLocked || savingCustomGrinder}
+                        onClick={() => {
+                          if (settingsHaveDraft && !window.confirm('Discard unsaved custom grinder changes?')) return;
+                          setCustomGrinderDraftDirty(false);
+                          setSettingsGrinderPickerValue(grinderPickerValueForSettings(settingsSetting));
+                          setSettingsCustomGrinderDraft(settingsSetting?.customGrinder ?? null);
+                          setSettingsSetupOpen(true);
                         }}
-                        placeholder="0"
-                        className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
-                      />
-                      <p className={`text-[10px] ${ui.muted}`}>
-                        Negative values allow dial readings below 0; positive values extend past 50. Leave blank for the default 0–50 range.
-                      </p>
-                    </div>
-                  )}
-                  {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
-                    === BCG820_GRINDER_ID && (
-                    <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                      <label className={`block ${ui.fieldLabel}`}>Upper burr position (optional)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={settingsSetting?.bcg820UpperBurr ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          void patchBrewGuidanceSettings({
-                            bcg820UpperBurr: raw === '' ? undefined : Number(raw),
-                          });
-                        }}
-                        placeholder="Factory default ~6"
-                        className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
-                      />
-                    </div>
-                  )}
-                  {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
-                    === ENCORE_ESP_GRINDER_ID && (
-                    <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                      <label className={`block ${ui.fieldLabel}`}>Shims installed (optional diagnostic)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={4}
-                        value={settingsSetting?.encoreEspShims ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          void patchBrewGuidanceSettings({
-                            encoreEspShims: raw === '' ? undefined : Number(raw),
-                          });
-                        }}
-                        placeholder="0"
-                        className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
-                      />
-                      <p className={`text-[10px] ${ui.muted}`}>Each shim shifts the effective range by about five settings.</p>
-                    </div>
-                  )}
-                  <PresetGrinderAuxFields
-                    grinderModel={
-                      settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting)
-                    }
-                    settings={settingsSetting}
-                    inputClass={inputClass}
-                    ui={ui}
-                    onPatchSettings={(patch) => patchBrewGuidanceSettings(patch)}
-                  />
-                  {settingsCustomGrinderSelected && (
-                    <fieldset disabled={savingCustomGrinder} className="space-y-2">
-                      <CustomGrinderForm
-                        value={settingsCustomGrinderDraft}
-                        onChange={handleSettingsCustomGrinderDraftChange}
-                        showValidation
-                        ui={ui}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => { void handleSaveCustomGrinderFromSettings(); }}
-                        disabled={invalidCustomGrinderDraft || savingCustomGrinder}
-                        className={`w-full font-bold py-2.5 rounded-xl ${ui.secondaryBtn} disabled:opacity-40`}
-                      >
-                        Save custom grinder
-                      </button>
-                    </fieldset>
-                  )}
-                </div>
-
-                <div className={`${ui.cardInset} rounded-xl p-3 space-y-2`}>
-                  <label className={`block ${ui.fieldLabel}`}>Smart scale</label>
-                  <select
-                    value={resolveSmartScalePickerValue(settingsSetting, {
-                      devUrlSimActive: devUrlSimScaleActive,
-                      scaleConnected: timemoreScale.isConnected,
-                    })}
-                    onChange={(e) => { void handleSmartScaleDeviceChange(e.target.value); }}
-                    disabled={isAndroidApp && experienceSwitchLocked}
-                    className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
-                  >
-                    {listSmartScalePickerOptions().map((opt) => (
-                      <option key={opt.id} value={opt.id}>{opt.label}</option>
-                    ))}
-                  </select>
-                  <p className={`text-[10px] ${ui.muted}`}>
-                    Active: {smartScaleActiveSummary(settingsSetting, {
-                      devUrlSimActive: devUrlSimScaleActive,
-                      scaleConnected: timemoreScale.isConnected,
-                    })}. Manual shot logging always works.
-                  </p>
-                  <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Smooth flow graphs</span>
-                      <span className={`text-[10px] ${ui.muted}`}>
-                        Reduces small fluctuations in Bluetooth scale readings. Turn off to see more detailed flow changes.
-                      </span>
-                    </div>
-                    <SettingsToggle checked={smoothFlow} label="Smooth flow graphs"
-                      onChange={(enabled) => void patchGlobalSettings(db, { smoothFlowGraphs: enabled })} />
-                  </div>
-                  {timemoreScale.isConnected && (
-                    <>
-                    <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
-                      <div>
-                        <span className={`font-bold block ${ui.text}`}>Auto-stop timer when flow ends</span>
-                        <span className={`text-[10px] ${ui.muted}`}>
-                          Stops when flow drops at lever lift; yield still settles from drips
-                        </span>
-                      </div>
-                      <SettingsToggle
-                        checked={normalizeScaleFlowAutoStopEnabled(settingsSetting?.scaleFlowAutoStopEnabled)}
-                        onChange={handleToggleScaleFlowAutoStop}
-                        label="Auto-stop timer when flow ends"
-                      />
-                    </div>
-                    {normalizeScaleFlowAutoStopEnabled(settingsSetting?.scaleFlowAutoStopEnabled) && (
-                      <div className={`border-t ${ui.modalDivider} pt-3`}>
-                        <span className={`font-bold block ${ui.text}`}>Flow end detection</span>
-                        <span className={`text-[10px] ${ui.muted}`}>
-                          Current ends on the sharp drop (~37% of peak). Tail-off is the previous low-flow rule.
-                        </span>
-                        <select
-                          value={scaleFlowAutoStopLegacyAlgorithm(settingsSetting)
-                            ? SCALE_FLOW_AUTO_STOP_ALGORITHM_LEGACY
-                            : 'current'}
-                          onChange={(e) => handleScaleFlowAutoStopAlgorithm(e.target.value)}
-                          className={`mt-2 w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
-                        >
-                          <option value="current">Current (sharp drop)</option>
-                          <option value={SCALE_FLOW_AUTO_STOP_ALGORITHM_LEGACY}>Tail-off (legacy)</option>
-                        </select>
+                        className={`w-full min-h-12 rounded-xl px-3 font-bold disabled:opacity-40 ${ui.secondaryBtn}`}>Change my setup</button>
+                      <p className={ui.sub}>Your setup is {experience === 'pressure' ? 'pressure tracking only' : experience === 'combined' ? 'dial-in and pressure tracking' : 'espresso dial-in'}.</p>
+                      {experience !== 'pressure' && (
+                  <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
+                    <label htmlFor="settings-grinder" className={`block ${ui.fieldLabel}`}>Primary grinder</label>
+                    <select
+                      id="settings-grinder"
+                      disabled={savingCustomGrinder || shotBackLocked}
+                      value={settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting)}
+                      onChange={(e) => { void handleSettingsGrinderPickerChange(e.target.value); }}
+                      className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
+                    >
+                      <option value={UNSPECIFIED_GRINDER_ID}>Unspecified (manual logging)</option>
+                      {listGrinderPickerOptions().map((option) => (
+                        <option key={option.id} value={option.id}>{option.label}</option>
+                      ))}
+                    </select>
+                    {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
+                      === NICHE_ZERO_GRINDER_ID && (
+                      <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
+                        <p className={`text-[10px] font-bold uppercase tracking-wide ${ui.muted}`}>Niche Zero dial calibration</p>
+                        <label className={`block ${ui.fieldLabel}`}>Dial zero offset (optional)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={settingsSetting?.nicheZeroDialZeroOffset ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            void patchBrewGuidanceSettings({
+                              nicheZeroDialZeroOffset: raw === '' ? undefined : Number(raw),
+                            });
+                          }}
+                          placeholder="0"
+                          className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
+                        />
+                        <p className={`text-[10px] ${ui.muted}`}>
+                          Negative values allow dial readings below 0; positive values extend past 50. Leave blank for the default 0–50 range.
+                        </p>
                       </div>
                     )}
-                    </>
-                  )}
-                  {scaleFeatureEnabled && (
-                    <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                    {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
+                      === BCG820_GRINDER_ID && (
+                      <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
+                        <label className={`block ${ui.fieldLabel}`}>Upper burr position (optional)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={settingsSetting?.bcg820UpperBurr ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            void patchBrewGuidanceSettings({
+                              bcg820UpperBurr: raw === '' ? undefined : Number(raw),
+                            });
+                          }}
+                          placeholder="Factory default ~6"
+                          className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
+                        />
+                      </div>
+                    )}
+                    {(settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting))
+                      === ENCORE_ESP_GRINDER_ID && (
+                      <div className="space-y-2 border-t border-[rgba(255,255,255,0.06)] pt-3">
+                        <label className={`block ${ui.fieldLabel}`}>Shims installed (optional diagnostic)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={4}
+                          value={settingsSetting?.encoreEspShims ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            void patchBrewGuidanceSettings({
+                              encoreEspShims: raw === '' ? undefined : Number(raw),
+                            });
+                          }}
+                          placeholder="0"
+                          className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
+                        />
+                        <p className={`text-[10px] ${ui.muted}`}>Each shim shifts the effective range by about five settings.</p>
+                      </div>
+                    )}
+                    <PresetGrinderAuxFields
+                      grinderModel={
+                        settingsGrinderPickerValue || grinderPickerValueForSettings(settingsSetting)
+                      }
+                      settings={settingsSetting}
+                      inputClass={inputClass}
+                      ui={ui}
+                      onPatchSettings={(patch) => patchBrewGuidanceSettings(patch)}
+                    />
+                    {settingsCustomGrinderSelected && (
+                      <fieldset disabled={savingCustomGrinder} className="space-y-2">
+                        <CustomGrinderForm
+                          value={settingsCustomGrinderDraft}
+                          onChange={handleSettingsCustomGrinderDraftChange}
+                          showValidation
+                          ui={ui}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { void handleSaveCustomGrinderFromSettings(); }}
+                          disabled={invalidCustomGrinderDraft || savingCustomGrinder || shotBackLocked}
+                          className={`w-full font-bold py-2.5 rounded-xl ${ui.secondaryBtn} disabled:opacity-40`}
+                        >
+                          Save custom grinder
+                        </button>
+                      </fieldset>
+                    )}
+                  </div>
+
+                      )}
+                  <details className={`${ui.cardInset} rounded-xl p-3 space-y-3`} open={showPressureTab || labCameraPressureEnabled}>
+                    <summary className={`cursor-pointer min-h-8 font-bold ${ui.text}`}>Advanced camera pressure</summary>
+                    <div className="flex items-center justify-between gap-3">
                       <div>
-                        <span className={`font-bold block ${ui.text}`}>Show weight goals on shot screen</span>
+                        <span className={`font-bold block ${ui.text}`}>Pressure from camera (beta)</span>
                         <span className={`text-[10px] ${ui.muted}`}>
-                          Compact stage targets on the full-screen timer when a scale is connected
+                          Experimental camera-only Flair gauge reading on the shot screen. Display smoothing only; raw
+                          samples are stored with logged shots.
                         </span>
+                        {labCameraPressureEnabled && (
+                          <div className="mt-2">
+                            <ShotLabPressureIntegration variant="settings-hint" ui={ui} />
+                          </div>
+                        )}
                       </div>
                       <SettingsToggle
-                        checked={shotScreenWeightGoalsEnabled}
-                        onChange={handleToggleShotScreenWeightGoals}
-                        label="Show weight goals on shot screen"
+                        checked={labCameraPressureEnabled}
+                        onChange={handleToggleLabCameraPressure}
+                        label="Pressure from camera (beta)"
                       />
                     </div>
-                  )}
-                </div>
-
-                <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Enable Flair manual profile</span>
-                      <span className={`text-[10px] ${ui.muted}`}>Pressure chart & water temp on Dial</span>
-                    </div>
-                    <SettingsToggle checked={flairEnabled} onChange={handleToggleFlairSetting} label="Enable Flair manual profile" />
-                  </div>
-                  <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Track pre-infusion time</span>
-                      <span className={`text-[10px] ${ui.muted}`}>Two-phase timer: pre → shot</span>
-                    </div>
-                    <SettingsToggle checked={usePreInfusion} onChange={handleTogglePreInfusion} label="Track pre-infusion time" />
-                  </div>
-                  <div className={`border-t ${ui.modalDivider} pt-3 space-y-2`}>
-                    <label className={`block ${ui.fieldLabel}`}>Shot start countdown</label>
+                    {labCameraPressureEnabled && (
+                      <>
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <span className={`font-bold block ${ui.text}`}>Gauge setup camera preview</span>
+                          <span className={`text-[10px] ${ui.muted}`}>
+                            Preview during calibration and weighing. Customise the live shot camera in Tracking & graphs.
+                          </span>
+                        </div>
+                        <SettingsToggle
+                          checked={settingsSetting?.[LAB_PRESSURE_CAMERA_PREVIEW_KEY] === true}
+                          onChange={handleToggleLabPressurePreview}
+                          label="Gauge setup camera preview"
+                        />
+                      </div>
+                      {import.meta.env.DEV && <div>
+                        <span className={`font-bold block ${ui.text}`}>Pressure reader</span>
+                        <span className={`text-[10px] ${ui.muted}`}>
+                          Current uses the 5 and 10 taps. v4.13.21 uses the previous scale and v4.13.17 uses the previous tracker.
+                        </span>
+                        <select
+                          value={
+                            settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_LEGACY
+                            || settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_BLOCKER
+                            || settingsSetting?.[LAB_PRESSURE_READER_KEY] === LAB_PRESSURE_READER_SCALE
+                              ? settingsSetting[LAB_PRESSURE_READER_KEY]
+                              : 'current'
+                          }
+                          onChange={(e) => handleLabPressureReader(e.target.value)}
+                          className={`mt-2 w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
+                        >
+                          <option value="current">Current</option>
+                          <option value={LAB_PRESSURE_READER_SCALE}>v4.13.21</option>
+                          <option value={LAB_PRESSURE_READER_BLOCKER}>v4.13.20</option>
+                          <option value={LAB_PRESSURE_READER_LEGACY}>v4.13.17</option>
+                        </select>
+                      </div>}
+                      </>
+                    )}
+                  </details>
+                  <div className={`${ui.cardInset} rounded-xl p-3 space-y-2`}>
+                    <label htmlFor="settings-smart-scale" className={`block ${ui.fieldLabel}`}>Smart scale</label>
                     <select
-                      value={normalizeShotStartCountdown(settingsSetting?.shotStartCountdown)}
-                      onChange={(e) => { void handleShotStartCountdownChange(e.target.value); }}
-                      className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
+                      id="settings-smart-scale"
+                      value={resolveSmartScalePickerValue(settingsSetting, {
+                        devUrlSimActive: devUrlSimScaleActive,
+                        scaleConnected: timemoreScale.isConnected,
+                      })}
+                      onChange={(e) => { void handleSmartScaleDeviceChange(e.target.value); }}
+                      disabled={isAndroidApp && experienceSwitchLocked}
+                      className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold`}
                     >
-                      <option value={SHOT_START_COUNTDOWN_OFF}>Off</option>
-                      <option value={SHOT_START_COUNTDOWN_ON}>On</option>
-                      <option value={SHOT_START_COUNTDOWN_FLAIR_ONLY}>Flair only (default)</option>
+                      {listSmartScalePickerOptions().map((opt) => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
                     </select>
                     <p className={`text-[10px] ${ui.muted}`}>
-                      Optional 3-2-1 before the timer; tares the scale during the countdown when connected.
+                      Active: {smartScaleActiveSummary(settingsSetting, {
+                        devUrlSimActive: devUrlSimScaleActive,
+                        scaleConnected: timemoreScale.isConnected,
+                      })}. Manual shot logging always works.
                     </p>
                   </div>
-                  <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Brew Guide</span>
-                      <span className={`text-[10px] ${ui.muted}`}>{brewGuideSettingsToggleDetail(grinderModel)}</span>
+                    </>}
+                    {settingsSection === 'brew' && (
+                  <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <span className={`font-bold block ${ui.text}`}>Enable Flair manual profile</span>
+                        <span className={`text-[10px] ${ui.muted}`}>Pressure chart & water temp on Dial</span>
+                      </div>
+                      <SettingsToggle checked={flairEnabled} onChange={handleToggleFlairSetting} label="Enable Flair manual profile" />
                     </div>
-                    <SettingsToggle checked={brewGuideEnabled} onChange={handleToggleBrewGuide} label="Brew Guide" />
-                  </div>
-                  {brewGuideEnabled && (
-                    <div className={`border-t ${ui.modalDivider} pt-3 space-y-2`}>
-                      <label className={`block ${ui.fieldLabel}`}>Brew guidance on Dial-In</label>
-                      <select
-                        value={brewGuidanceMode}
-                        onChange={(e) => handleBrewGuidanceModeChange(e.target.value)}
-                        className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
-                      >
-                        <option value={BREW_GUIDANCE_MODES.full}>Full guide (Brew Guide tab)</option>
-                        <option value={BREW_GUIDANCE_MODES.quick}>Quick checklist on Dial-In</option>
-                        <option value={BREW_GUIDANCE_MODES.none}>No checklist</option>
-                      </select>
-                      <p className={`text-[10px] ${ui.muted}`}>
-                        Quick checklist is a short reminder only. Detailed steps stay in Brew Guide.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className={`flex items-center justify-between pt-2 border-t ${ui.modalDivider}`}>
-                  <div>
-                    <span className={`font-bold block ${labelClass}`}>Interface appearance</span>
-                    <span className={`text-[10px] ${ui.muted}`}>Charcoal instrument (dark) or warm paper (light)</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleToggleDarkMode}
-                    className={`px-3 py-1.5 rounded-lg flex items-center gap-1 font-bold border ${ui.secondaryBtn}`}
-                  >
-                    {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                    {darkMode ? 'Dark' : 'Light'}
-                  </button>
-                </div>
-
-                <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsHowItWorksOpen(true);
-                      setIsSettingsOpen(false);
-                    }}
-                    className={`w-full font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 ${ui.secondaryBtn}`}
-                  >
-                    <Coffee className="w-4 h-4" /> How the Engine Works
-                  </button>
-                  <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
-                    <div>
-                      <span className={`font-bold block ${ui.text}`}>Stats for Nerds</span>
-                      <span className={`text-[10px] ${ui.muted}`}>Show recommendation logic on shot history cards</span>
-                    </div>
-                    <SettingsToggle checked={statsForNerdsEnabled} onChange={handleToggleStatsForNerds} label="Stats for Nerds" />
-                  </div>
-                  {!isAndroidApp && <>
                     <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
                       <div>
-                        <span className={`font-bold block ${ui.text}`}>Anonymous usage stats</span>
-                        <span className={`block text-[10px] ${ui.muted}`}>
-                          Vercel page views help improve the app. Your shots, history and camera data stay on your device unless you choose to share them.
+                        <span className={`font-bold block ${ui.text}`}>Track pre-infusion time</span>
+                        <span className={`text-[10px] ${ui.muted}`}>Time the soak before the main extraction.</span>
+                      </div>
+                      <SettingsToggle checked={usePreInfusion} onChange={handleTogglePreInfusion} label="Track pre-infusion time" />
+                    </div>
+                    <div className={`border-t ${ui.modalDivider} pt-3 space-y-2`}>
+                      <label className={`block ${ui.fieldLabel}`}>Shot start countdown</label>
+                      <select
+                        value={normalizeShotStartCountdown(settingsSetting?.shotStartCountdown)}
+                        onChange={(e) => { void handleShotStartCountdownChange(e.target.value); }}
+                        className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
+                      >
+                        <option value={SHOT_START_COUNTDOWN_OFF}>Off</option>
+                        <option value={SHOT_START_COUNTDOWN_ON}>On</option>
+                        <option value={SHOT_START_COUNTDOWN_FLAIR_ONLY}>Flair only (default)</option>
+                      </select>
+                      <p className={`text-[10px] ${ui.muted}`}>
+                        Optional 3-2-1 before the timer; tares the scale during the countdown when connected.
+                      </p>
+                    </div>
+                    <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                      <div>
+                        <span className={`font-bold block ${ui.text}`}>Brew Guide</span>
+                        <span className={`text-[10px] ${ui.muted}`}>Step-by-step help preparing and recording a shot. Grinder recommendations work with the guide off.</span>
+                      </div>
+                      <SettingsToggle checked={brewGuideEnabled} onChange={handleToggleBrewGuide} label="Brew Guide" />
+                    </div>
+                    {brewGuideEnabled && (
+                      <div className={`border-t ${ui.modalDivider} pt-3 space-y-2`}>
+                        <label className={`block ${ui.fieldLabel}`}>Brew guidance on Dial-In</label>
+                        <select
+                          value={brewGuidanceMode}
+                          onChange={(e) => handleBrewGuidanceModeChange(e.target.value)}
+                          className={`w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
+                        >
+                          <option value={BREW_GUIDANCE_MODES.full}>Full guide (Brew Guide tab)</option>
+                          <option value={BREW_GUIDANCE_MODES.quick}>Quick checklist on Dial-In</option>
+                          <option value={BREW_GUIDANCE_MODES.none}>No checklist</option>
+                        </select>
+                        <p className={`text-[10px] ${ui.muted}`}>
+                          Quick checklist is a short reminder only. Detailed steps stay in Brew Guide.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                    )}
+                    {settingsSection === 'tracking' && <>
+                  <details className={`${ui.cardInset} rounded-xl p-3`} open={showPressureTab || labCameraPressureEnabled}>
+                    <summary className={`cursor-pointer min-h-8 font-bold ${ui.text}`}>Shot screen customisation</summary>
+                    <div className="pt-2">
+                      <ShotScreenCustomizer allowGauge={showPressureTab || labCameraPressureEnabled} settings={settingsSetting} ui={ui} onPatch={(patch) => { void patchGlobalSettings(db, patch); }} />
+                    </div>
+                  </details>
+                  <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <span className={`font-bold block ${ui.text}`}>Smooth flow graphs</span>
+                        <span className={`text-[10px] ${ui.muted}`}>
+                          Reduces small fluctuations in Bluetooth scale readings. Turn off to see more detailed flow changes.
                         </span>
                       </div>
-                      <SettingsToggle checked={usageEnabled} onChange={handleToggleAnonymousUsage}
-                        disabled={usageSaving || settingsQueryResult === SETTINGS_QUERY_PENDING} label="Anonymous usage stats" />
+                      <SettingsToggle checked={smoothFlow} label="Smooth flow graphs"
+                        onChange={(enabled) => void patchGlobalSettings(db, { smoothFlowGraphs: enabled })} />
                     </div>
-                    {usageError && <p role="alert">Could not save your usage stats preference. Please try again.</p>}
-                  </>}
-                  {isAndroidApp && (
-                    <a className={`flex min-h-11 items-center font-semibold underline ${ui.text}`}
-                      href="https://jimbook42.github.io/espresso-dialin-privacy/">
-                      Privacy Policy
-                    </a>
-                  )}
-                </div>
+                    {(showPressureTab || labCameraPressureEnabled || historyShots.some(({ labPressureCurve }) => labPressureCurve?.length > 0)) && (
+                      <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                        <div>
+                          <span className={`font-bold block ${ui.text}`}>Smooth pressure graphs</span>
+                          <span className={`text-[10px] ${ui.muted}`}>Reduces small fluctuations in plotted camera readings. Saved readings and pressure statistics stay the same.</span>
+                        </div>
+                        <SettingsToggle checked={smoothPressure} label="Smooth pressure graphs"
+                          onChange={(enabled) => void patchGlobalSettings(db, { smoothPressureGraphs: enabled })} />
+                      </div>
+                    )}
+                    {scaleFeatureEnabled && (
+                      <>
+                      <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                        <div>
+                          <span className={`font-bold block ${ui.text}`}>Auto-stop timer when flow ends</span>
+                          <span className={`text-[10px] ${ui.muted}`}>
+                            Stops when flow drops at lever lift; yield still settles from drips
+                          </span>
+                        </div>
+                        <SettingsToggle
+                          checked={normalizeScaleFlowAutoStopEnabled(settingsSetting?.scaleFlowAutoStopEnabled)}
+                          onChange={handleToggleScaleFlowAutoStop}
+                          label="Auto-stop timer when flow ends"
+                        />
+                      </div>
+                      {normalizeScaleFlowAutoStopEnabled(settingsSetting?.scaleFlowAutoStopEnabled) && (
+                        <div className={`border-t ${ui.modalDivider} pt-3`}>
+                          <span className={`font-bold block ${ui.text}`}>Flow end detection</span>
+                          <span className={`text-[10px] ${ui.muted}`}>
+                            Current ends on the sharp drop (~37% of peak). Tail-off is the previous low-flow rule.
+                          </span>
+                          <select
+                            value={scaleFlowAutoStopLegacyAlgorithm(settingsSetting)
+                              ? SCALE_FLOW_AUTO_STOP_ALGORITHM_LEGACY
+                              : 'current'}
+                            onChange={(e) => handleScaleFlowAutoStopAlgorithm(e.target.value)}
+                            className={`mt-2 w-full ${inputClass} border rounded-lg p-2.5 font-semibold text-xs`}
+                          >
+                            <option value="current">Current (sharp drop)</option>
+                            <option value={SCALE_FLOW_AUTO_STOP_ALGORITHM_LEGACY}>Tail-off (legacy)</option>
+                          </select>
+                        </div>
+                      )}
+                      </>
+                    )}
+                    {scaleFeatureEnabled && (
+                      <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                        <div>
+                          <span className={`font-bold block ${ui.text}`}>Show weight goals on shot screen</span>
+                          <span className={`text-[10px] ${ui.muted}`}>
+                            Compact stage targets on the full-screen timer when a scale is connected
+                          </span>
+                        </div>
+                        <SettingsToggle
+                          checked={shotScreenWeightGoalsEnabled}
+                          onChange={handleToggleShotScreenWeightGoals}
+                          label="Show weight goals on shot screen"
+                        />
+                      </div>
+                    )}
+                  </div>
 
-                <div className={`pt-2 border-t ${ui.modalDivider} space-y-2`}>
-                  <button
-                    type="button"
-                    onClick={exportDataCSV}
-                    className={`w-full font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 ${ui.secondaryBtn}`}
-                  >
-                    <Download className="w-4 h-4" /> Export All Shots to CSV
-                  </button>
-                  <input
-                    ref={csvImportInputRef}
-                    type="file"
-                    accept=".csv,text/csv"
-                    className="hidden"
-                    onChange={(e) => { void handleImportCsvFile(e); }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => csvImportInputRef.current?.click()}
-                    className={`w-full font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 ${ui.secondaryBtn}`}
-                  >
-                    <PlusCircle className="w-4 h-4" /> Import Shots from CSV
-                  </button>
-                  {csvImportSummary && (
-                    <p className={`text-[11px] ${ui.muted} text-center px-2`}>{csvImportSummary}</p>
-                  )}
-                  <BetaActions ui={ui} />
-                  <PortableShotBackup ui={ui} />
-                  <FullAppTransfer ui={ui} blocked={shotBackLocked} />
-                </div>
+                    </>}
+                    {settingsSection === 'data' && <>
+                  <div className={`pt-2 border-t ${ui.modalDivider} space-y-2`}>
+                    <button
+                      type="button"
+                      onClick={exportDataCSV}
+                      disabled={csvBusy}
+                      className={`w-full font-bold min-h-12 px-2 rounded-xl flex items-center justify-center gap-2 ${ui.secondaryBtn}`}
+                    >
+                      <Download className="w-4 h-4" /> Export All Shots to CSV
+                    </button>
+                    <input
+                      id="settings-csv-import"
+                      type="file"
+                      accept={isAndroidApp ? 'text/csv' : '.csv,text/csv'}
+                      disabled={csvBusy}
+                      className="peer sr-only"
+                      onChange={(e) => { void handleImportCsvFile(e); }}
+                    />
+                    <label htmlFor="settings-csv-import"
+                      className={`w-full font-bold min-h-12 px-2 rounded-xl flex items-center justify-center gap-2 cursor-pointer peer-focus-visible:outline peer-disabled:opacity-50 ${ui.secondaryBtn}`}>
+                      <PlusCircle className="w-4 h-4" /> Import Shots from CSV
+                    </label>
+                    {csvImportPreview && (
+                      <div className={`${ui.cardInset} rounded-xl p-3 space-y-2`}>
+                        <p role="status">{csvImportResultText(csvImportPreview.result, true)}</p>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={csvBusy} className={`${ui.secondaryBtn} min-h-11 px-3 rounded-lg`}
+                            onClick={() => void reviewOrImportCsv(csvImportPreview.csvText, false)}>Confirm import</button>
+                          <button type="button" disabled={csvBusy} className={`${ui.ghostBtn} min-h-11 px-3`}
+                            onClick={() => setCsvImportPreview(null)}>Cancel import</button>
+                        </div>
+                      </div>
+                    )}
+                    {csvImportSummary && (
+                      <p role="status" className={`text-xs ${ui.text} text-center px-2`}>{csvImportSummary}</p>
+                    )}
+                    <PortableShotBackup ui={ui} />
+                    <FullAppTransfer ui={ui} blocked={shotBackLocked} />
+                  </div>
 
-                <div className="pt-3 border-t border-rose-900/40 space-y-2">
-                  <span className="font-bold text-rose-500 uppercase tracking-wider block">Danger Zone</span>
-                  <button
-                    onClick={() => setShowResetConfirm(true)}
-                    className="w-full bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold py-2 rounded-xl border border-rose-800 transition-colors"
-                  >
-                    Perform Factory Reset
-                  </button>
-                </div>
+                  <div className="pt-3 border-t border-rose-900/40 space-y-2">
+                    <span className="font-bold text-rose-500 uppercase tracking-wider block">Danger Zone</span>
+                    <button
+                      onClick={() => setShowResetConfirm(true)}
+                      className="w-full bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold py-2 rounded-xl border border-rose-800 transition-colors"
+                    >
+                      Perform Factory Reset
+                    </button>
+                  </div>
+                    </>}
+                    {settingsSection === 'appearance' && (
+                  <div className={`flex items-center justify-between pt-2 border-t ${ui.modalDivider}`}>
+                    <div>
+                      <span className={`font-bold block ${labelClass}`}>Interface appearance</span>
+                      <span className={`text-[10px] ${ui.muted}`}>Charcoal instrument (dark) or warm paper (light)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleDarkMode}
+                      className={`px-3 min-h-12 rounded-lg flex items-center gap-1 font-bold border ${ui.secondaryBtn}`}
+                    >
+                      {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                      {darkMode ? 'Dark' : 'Light'}
+                    </button>
+                  </div>
+
+                    )}
+                    {settingsSection === 'help' && <>
+                  <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
+                    <button
+                      type="button"
+                      onClick={() => setIsHowItWorksOpen(true)}
+                      className={`w-full font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 ${ui.secondaryBtn}`}
+                    >
+                      <Coffee className="w-4 h-4" /> How the Engine Works
+                    </button>
+                    <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                      <div>
+                        <span className={`font-bold block ${ui.text}`}>Stats for Nerds</span>
+                        <span className={`text-[10px] ${ui.muted}`}>Show recommendation logic on shot history cards</span>
+                      </div>
+                      <SettingsToggle checked={statsForNerdsEnabled} onChange={handleToggleStatsForNerds} label="Stats for Nerds" />
+                    </div>
+                    {!isAndroidApp && <>
+                      <div className={`border-t ${ui.modalDivider} pt-3 flex items-center justify-between gap-3`}>
+                        <div>
+                          <span className={`font-bold block ${ui.text}`}>Anonymous usage stats</span>
+                          <span className={`block text-[10px] ${ui.muted}`}>
+                            Vercel page views help improve the app. Your shots, history and camera data stay on your device unless you choose to share them.
+                          </span>
+                        </div>
+                        <SettingsToggle checked={usageEnabled} onChange={handleToggleAnonymousUsage}
+                          disabled={usageSaving || settingsQueryResult === SETTINGS_QUERY_PENDING} label="Anonymous usage stats" />
+                      </div>
+                      {usageError && <p role="alert">Could not save your usage stats preference. Please try again.</p>}
+                    </>}
+                    {isAndroidApp && (
+                      <a className={`flex min-h-11 items-center font-semibold underline ${ui.text}`}
+                        href="https://jimbook42.github.io/espresso-dialin-privacy/">
+                        Privacy Policy
+                      </a>
+                    )}
+                  </div>
+
+                      <BetaActions ui={ui} />
+                      <p className={ui.sub}>Espresso Dial-In {APP_VERSION_LABEL}</p>
+                    </>}
+                  </>
+                )}
               </div>
 
-              <div className={`shrink-0 p-6 pt-3 border-t ${ui.modalDivider} ${ui.card}`}>
-                {customGrinderSaveFailed && <p role="alert" className={`mb-2 text-xs ${ui.text}`}>Couldn’t save your grinder. Please try again.</p>}
-                {invalidCustomGrinderDraft && <p className={`mb-2 text-xs ${ui.text}`}>Check the grinder name, dial limits and step before saving.</p>}
-                {experienceSaveFailed && <p role="alert" className={`mb-2 text-xs ${ui.text}`}>Couldn’t save your experience. Please try again.</p>}
-                <button
-                  type="button"
-                  onClick={() => { void saveAndCloseSettings(); }}
-                  disabled={savingExperience || savingCustomGrinder || invalidCustomGrinderDraft}
-                  className={`w-full ${currentTheme.primary} font-bold py-3 rounded-xl text-sm shadow`}
-                >
-                  Save & Close
-                </button>
-              </div>
+              {!settingsSetupOpen && settingsSection === 'setup' && (customGrinderSaveFailed || settingsHaveDraft) && (
+                <div className={`shrink-0 px-6 py-3 border-t ${ui.modalDivider} ${ui.card}`}>
+                  {customGrinderSaveFailed && <p role="alert" className={`mb-2 text-xs ${ui.text}`}>Couldn’t save your grinder. Please try again.</p>}
+                  {settingsHaveDraft && (
+                    <button type="button" disabled={savingCustomGrinder || invalidCustomGrinderDraft || shotBackLocked}
+                      onClick={async () => {
+                        if (await handleSaveCustomGrinderFromSettings()) {
+                          customGrinderSavedRef.current = true;
+                          closeSettings();
+                        }
+                      }}
+                      className={`w-full ${currentTheme.primary} font-bold min-h-12 rounded-xl text-sm disabled:opacity-40`}>
+                      Save & Close
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -5327,7 +5526,7 @@ export default function App() {
               </p>
               <div className="flex gap-2 pt-2">
                 <button
-                  onClick={() => setShowResetConfirm(false)}
+                  onClick={requestCloseReset}
                   className={`flex-1 ${ui.secondaryBtn} font-bold py-2.5 rounded-xl text-xs`}
                 >
                   Cancel
@@ -5360,20 +5559,20 @@ export default function App() {
       )}
 
       {/* Fixed bottom tab bar */}
-      <nav aria-label="Main navigation" inert={isSettingsOpen} className={`fixed bottom-0 left-0 right-0 ${isSettingsOpen ? 'z-40' : 'z-50'} ${ui.nav} backdrop-blur safe-area-pb`}>
+      <nav ref={observeDialNavigation} aria-label="Main navigation" inert={isSettingsOpen} className={`fixed bottom-0 left-0 right-0 ${isSettingsOpen ? 'z-40' : 'z-50'} ${ui.nav} backdrop-blur safe-area-pb`}>
         <div className="max-w-xl mx-auto flex items-stretch gap-1 p-1.5">
           {[
             ...(experience === 'pressure'
               ? [{ id: 'pressure', label: 'Pressure', icon: Gauge }]
               : []),
-            { id: 'dial', label: 'Dial', icon: Coffee },
+            ...(experience !== 'pressure' ? [{ id: 'dial', label: 'Dial', icon: Coffee }] : []),
             ...(experience === 'combined'
               ? [{ id: 'pressure', label: 'Pressure', icon: Gauge }]
               : []),
             ...(brewGuideEnabled
               ? [{ id: 'brew', label: 'Brew Guide', icon: ClipboardList }]
               : []),
-            { id: 'beans', label: 'Beans', icon: PlusCircle },
+            ...(experience !== 'pressure' ? [{ id: 'beans', label: 'Beans', icon: PlusCircle }] : []),
             { id: 'history', label: 'History', icon: History },
             { id: 'stats', label: 'Stats', icon: BarChart2 },
           ].map((tab) => {

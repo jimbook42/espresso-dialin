@@ -1,6 +1,8 @@
+import { useOverlayHistoryClose } from '../hooks/useOverlayHistoryClose.js';
 import { ClipboardList, X } from 'lucide-react';
 
 export function BrewGuideIntroModal({ open, onContinue, ui, machineSettingsLine }) {
+  const requestClose = useOverlayHistoryClose(open, onContinue);
   if (!open) return null;
 
   return (
@@ -17,7 +19,7 @@ export function BrewGuideIntroModal({ open, onContinue, ui, machineSettingsLine 
               Welcome to Brew Guide
             </h2>
           </div>
-          <button type="button" onClick={onContinue} className={`${ui.ghostBtn} p-1`} aria-label="Close">
+          <button type="button" onClick={requestClose} className={`${ui.ghostBtn} p-1`} aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -38,7 +40,7 @@ export function BrewGuideIntroModal({ open, onContinue, ui, machineSettingsLine 
         </div>
 
         <div className={`p-5 border-t ${ui.modalDivider}`}>
-          <button type="button" onClick={onContinue} className={`w-full ${ui.primary} font-bold py-2.5 rounded-xl text-sm`}>
+          <button type="button" onClick={requestClose} className={`w-full ${ui.primary} font-bold py-2.5 rounded-xl text-sm`}>
             Continue
           </button>
         </div>

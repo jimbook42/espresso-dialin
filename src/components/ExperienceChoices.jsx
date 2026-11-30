@@ -1,10 +1,10 @@
 import { EXPERIENCES } from '../settings/experiencePreference.js';
 
-export function ExperienceChoices({ value, onChange, ui, legend, disabled = false }) {
+export function ExperienceChoices({ value, onChange, ui, legend, options = EXPERIENCES, disabled = false }) {
   return (
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className={`mb-2 text-base font-bold ${ui.text}`}>{legend}</legend>
-      {EXPERIENCES.map(({ id, label, description }) => (
+      {options.map(({ id, label, description }) => (
         <label key={id} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${ui.input} ${value === id ? 'border-[#c88a4b]' : ''}`}>
           <input
             type="radio"

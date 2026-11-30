@@ -144,6 +144,55 @@ try {
   assert.deepEqual(await shots(page), saved);
   console.log('PASS explicit Discard clears recovery without creating a shot');
 
+  // Stop must commit during the click itself, before React flushes or WebView visibility changes.
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const stop = page.getByRole('button', { name: 'Stop shot', exact: true });
+  await stop.waitFor();
+  await page.waitForTimeout(1150);
+  const timerDraft = await stop.evaluate((button, key) => {
+    button.click();
+    return JSON.parse(localStorage.getItem(key));
+  }, MANUAL_SHOT_DRAFT_KEY);
+  assert.ok(Number(timerDraft.time) >= 1);
+  assert.equal(timerDraft.yieldG, '');
+  await page.close();
+  page = await context.newPage();
+  await page.goto(server.url);
+  await expectMeasurements(page, timerDraft.time, '');
+  await page.locator('#shot-dose').fill('17.5');
+  await input(page, 'yield').fill('35');
+  await page.getByRole('button', { name: 'Balanced', exact: true }).click();
+  await page.getByTestId('dial-notes-card').locator('input').fill('After a timer stop');
+  await page.reload();
+  await expectMeasurements(page, timerDraft.time, '35');
+  assert.equal(await page.locator('#shot-dose').inputValue(), '17.5');
+  assert.equal(await page.getByTestId('dial-notes-card').locator('input').inputValue(), 'After a timer stop');
+  assert.equal((await readDraft(page)).taste, 'balanced');
+
+  // Simulate a failed IDB add, then restore the actual API and retry.
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name === 'shots') throw new DOMException('Test storage failure', 'QuotaExceededError');
+      return add.apply(this, args);
+    };
+    window.restoreAdd = () => { IDBObjectStore.prototype.add = add; };
+  });
+  const log = page.getByRole('button', { name: 'Log shot & calculate grind adjustment', exact: true });
+  await log.click();
+  await page.getByText(/Error saving to database/).waitFor();
+  assert.equal((await readDraft(page)).id, timerDraft.id);
+  assert.deepEqual(await shots(page), saved);
+  await page.evaluate(() => window.restoreAdd());
+  await log.click();
+  await page.getByTestId('saved-share-shot').waitFor();
+  const afterTimer = await shots(page);
+  assert.equal(afterTimer.length, 2);
+  assert.equal(afterTimer.find(({ id }) => id === timerDraft.id).actualTimeS, Number(timerDraft.time));
+  assert.equal(await readDraft(page), null);
+  assert.deepEqual(afterTimer.find(({ id }) => id === saved[0].id), saved[0]);
+  console.log('PASS timer Stop writes before React flush, recovers details, and retries a failed save exactly once');
+
   for (const [reason, draft] of [
     ['already saved', draftBeforeSave],
     ['expired', { ...draftBeforeSave, id: 'expired', updatedAt: Date.now() - 25 * 60 * 60 * 1000 }],
@@ -153,7 +202,7 @@ try {
     await page.reload();
     await expectMeasurements(page, '', '');
     assert.equal(await readDraft(page), null);
-    assert.deepEqual(await shots(page), saved);
+    assert.deepEqual(await shots(page), afterTimer);
     console.log(`PASS ${reason} draft is ignored`);
   }
 } finally {

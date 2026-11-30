@@ -35,7 +35,7 @@ try {
     await new Promise((resolve, reject) => {
       const tx = idb.transaction(['settings', 'beans', 'recipes'], 'readwrite');
       tx.objectStore('settings').put({ id: 'global', grinderModel: 'Sette 270Wi', darkMode: true,
-        lastSelectedBeanId: 'shot-screen-test-bean', preInfusionEnabled: false, shotStartCountdown: 0 });
+        lastSelectedBeanId: 'shot-screen-test-bean', experiencePreference: 'combined', preInfusionEnabled: false, shotStartCountdown: 0 });
       tx.objectStore('beans').put({ id: 'shot-screen-test-bean', name: 'Shot screen test coffee',
         roaster: 'Test roaster', roastType: 'Medium', roastDate: '2026-11-01', storageType: 'bag',
         isFinished: false, createdAt: '2026-11-01T00:00:00.000Z' });
@@ -50,6 +50,7 @@ try {
   await page.getByTestId('dial-bean-card').waitFor();
   const originalBean = await page.getByTestId('dial-bean-select').inputValue();
   await page.getByTitle('Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).click();
   const customiser = page.getByRole('region', { name: 'Shot screen customiser' });
   const preview = customiser.getByTestId('shot-screen-preview');
   const layout = async (expected) => {
@@ -87,6 +88,7 @@ try {
   passed++;
   console.log('PASS Start → Cancel setup → Start: setup uses the owner stream both times');
   await page.getByTitle('Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).click();
   await customiser.getByRole('switch', { name: 'Timer only', exact: true }).click();
   await layout('timer');
   await customiser.getByRole('switch', { name: 'Minimal mode' }).click();
@@ -96,6 +98,7 @@ try {
 
   await page.reload();
   await page.getByTitle('Settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).click();
   assert.equal(await customiser.getByRole('switch', { name: 'Minimal mode' }).getAttribute('aria-checked'), 'true');
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
@@ -109,6 +112,7 @@ try {
   // This exercises the production uncalibrated camera path without inventing
   // calibration anchors or pressure readings, and without a test-mode bypass.
   await page.getByTitle('Settings', { exact: true }).evaluate((node) => node.click());
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).evaluate((node) => node.click());
   await customiser.getByRole('switch', { name: 'Pressure gauge via camera' }).evaluate((node) => node.click());
   await page.getByRole('button', { name: 'Close settings', exact: true }).evaluate((node) => node.click());
   const liveToolbar = live.locator('.shot-camera-toolbar');
@@ -176,6 +180,7 @@ try {
   await live.locator('.shot-trust-camera').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTitle('Settings', { exact: true }).evaluate((node) => node.click());
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).evaluate((node) => node.click());
   await customiser.getByRole('switch', { name: 'Timer only', exact: true }).evaluate((node) => node.click());
   await customiser.getByRole('switch', { name: 'Minimal mode' }).evaluate((node) => node.click());
   await page.getByRole('button', { name: 'Close settings', exact: true }).evaluate((node) => node.click());

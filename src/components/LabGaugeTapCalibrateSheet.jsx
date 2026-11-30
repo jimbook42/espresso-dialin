@@ -1,3 +1,4 @@
+import { useOverlayHistoryClose } from '../hooks/useOverlayHistoryClose.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useFrontCameraStream } from '../flairPressureLab/hooks/useFrontCameraStream.js';
@@ -63,6 +64,7 @@ export function LabGaugeTapCalibrateSheet({
   sourceCamera,
   usageEnabled,
 }) {
+  const requestClose = useOverlayHistoryClose(open, () => onClose?.());
   const { videoRef, start: localStart, stop: localStop, retry: localRetry, status: localStatus, error: localError } = useFrontCameraStream();
   const start = sourceCamera ? NO_CAMERA_ACTION : localStart;
   const stop = sourceCamera ? NO_CAMERA_ACTION : localStop;
@@ -456,7 +458,7 @@ export function LabGaugeTapCalibrateSheet({
     if (!pending?.ok || !isVerifiedGaugeCalibration(pending.calibration)) return;
     const tracker = createCalibratedTracker(pending.calibration, { leapCap, legacyScale });
     onAccepted?.({ calibration: pending.calibration, tracker });
-    onClose?.();
+    requestClose();
   };
 
   if (!open) return null;
@@ -474,7 +476,7 @@ export function LabGaugeTapCalibrateSheet({
           <p className={`text-sm font-bold ${text}`}>Gauge setup (3 taps)</p>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="w-11 h-11 rounded-full flex items-center justify-center border border-[#3a3836]"
             aria-label="Close gauge setup"
           >
@@ -678,7 +680,7 @@ export function LabGaugeTapCalibrateSheet({
           {tapPhase === 'aim' ? (
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="flex-1 min-h-[48px] rounded-xl border border-[#3a3836] font-semibold text-sm"
             >
               Cancel

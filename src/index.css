@@ -322,3 +322,39 @@ input[type="number"] {
     transform: translateY(8px) scale(0.96);
   }
 }
+/* Keep the normal portrait dock. On short or large-text screens, it scrolls with its form. */
+[data-app-shell][data-dial-large-text] .dial-log-dock {
+  position: static;
+  padding-inline: 0;
+}
+
+[data-app-shell][data-dial-large-text] .dial-form-content {
+  padding-bottom: calc(var(--dial-nav-height, 64px) + 1rem);
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .dial-log-dock {
+    position: static;
+    padding-inline: 0;
+  }
+
+  .dial-form-content {
+    padding-bottom: calc(var(--dial-nav-height, 64px) + 1rem);
+  }
+}
+
+@media (pointer: coarse) {
+  .hit-target-y {
+    position: relative;
+  }
+
+  .hit-target-y::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+
+  .hit-target::after {
+    inset-inline: -6px;
+  }
+}

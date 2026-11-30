@@ -53,7 +53,7 @@ try {
   context = await launch({ width: 320, height: 640 });
   const [page] = context.pages();
   await page.goto(server.url);
-  await page.getByRole('radio', { name: 'Combined', exact: true }).waitFor();
+  await page.getByRole('radio', { name: 'Both', exact: true }).waitFor();
   await rows(page, true);
   await page.reload();
   await page.getByTestId('dial-bean-card').waitFor();

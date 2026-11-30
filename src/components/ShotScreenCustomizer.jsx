@@ -15,7 +15,7 @@ function ToggleRow({ title, description, checked, onChange, disabled, ui, divide
   </div>;
 }
 
-export function ShotScreenCustomizer({ settings, onPatch, ui = defaultTheme }) {
+export function ShotScreenCustomizer({ settings, onPatch, ui = defaultTheme, allowGauge = true }) {
   const equipment = shotEquipment(settings);
   const options = resolveShotScreen(settings);
   const change = (patch) => onPatch({ shotScreen: { ...settings?.shotScreen, ...patch } });
@@ -24,10 +24,10 @@ export function ShotScreenCustomizer({ settings, onPatch, ui = defaultTheme }) {
     <div className={`${ui.cardInset} rounded-xl p-3 space-y-3`}>
       <h5 className={ui.fieldLabel}>What do you have?</h5>
       {[
-        ['scale', 'Smart scale', 'Choose your scale model below to connect for weight and flow.'],
+        ['scale', 'Smart scale', 'Choose your scale model in My setup to connect for weight and flow.'],
         ['gauge', 'Pressure gauge via camera', 'Read pressure using your existing gauge camera setup.'],
         ['timer', 'Timer only', 'Use the timer with no equipment connected.'],
-      ].map(([item, title, description], index) => <ToggleRow key={item} title={title} description={description}
+      ].filter(([item]) => item !== 'gauge' || allowGauge).map(([item, title, description], index) => <ToggleRow key={item} title={title} description={description}
         checked={item === 'timer' ? !equipment.scale && !equipment.gauge : equipment[item]}
         onChange={(checked) => onPatch(shotEquipmentPatch(item === 'timer'
           ? { gauge: false, scale: false } : { ...equipment, [item]: checked }))}

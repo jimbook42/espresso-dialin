@@ -224,7 +224,7 @@ async function setup(viewport, context) {
   }, { fixture: camera ? fixture : null, calibration });
   await page.goto(server.url);
   if (combined) {
-    await page.getByRole('radio', { name: 'Combined', exact: true }).waitFor();
+    await page.getByRole('radio', { name: 'Both', exact: true }).waitFor();
     await page.evaluate(() => new Promise((resolve, reject) => {
       const open = indexedDB.open('EspressoDialDB');
       open.onerror = () => reject(open.error);
@@ -247,8 +247,9 @@ async function setup(viewport, context) {
     await page.getByRole('button', { name: 'Enable camera pressure (optional)' }).click();
     return page;
   }
-  await page.getByRole('radio', { name: 'Pressure Tracker', exact: true }).check();
+  await page.getByRole('radio', { name: 'Track pressure only', exact: true }).check();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByRole('button', { name: 'Finish', exact: true }).click();
   const start = page.getByRole('button', { name: 'Start recording' });
   await start.waitFor();
   assert.equal(await start.isDisabled(), true);

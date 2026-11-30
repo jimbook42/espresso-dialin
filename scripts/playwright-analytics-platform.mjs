@@ -21,7 +21,7 @@ try {
       await route.fulfill({ status: 404 });
     });
     await page.goto(server.url);
-    await page.getByText('Choose how you want to use Espresso Dial-In.', { exact: true }).waitFor();
+    await page.getByText('What would you like to do?', { exact: true }).waitFor();
     await page.evaluate(async (saved) => {
       const db = await new Promise((resolve, reject) => {
         const open = indexedDB.open('EspressoDialDB');
@@ -40,7 +40,7 @@ try {
     analyticsRequests.length = 0;
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByTitle('Settings', { exact: true }).click();
-    await page.getByRole('heading', { name: 'Preferences & Settings' }).waitFor();
+    await page.getByRole('button', { name: 'Help & diagnostics', exact: true }).click();
     const privacy = page.getByRole('link', { name: 'Privacy Policy', exact: true });
     assert.equal(await privacy.count(), android ? 1 : 0);
     if (android) assert.equal(await privacy.getAttribute('href'), 'https://jimbook42.github.io/espresso-dialin-privacy/');

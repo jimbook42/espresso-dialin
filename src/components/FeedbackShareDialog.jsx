@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useOverlayHistoryClose } from '../hooks/useOverlayHistoryClose.js';
 import { feedbackMailto, prepareGaugeFeedback, prepareShotFeedback, shareFeedbackFiles } from '../feedbackShare.js';
 import { saveLocalFile, shareLocalFile } from '../beta/localFileShare.js';
 import { downloadBlobFile } from '../flairPressureLab/labShotReplayExport.js';
@@ -12,6 +13,10 @@ export function FeedbackShareDialog({ shot, gaugeReason, ui, onClose, onShotShar
   const [fallback, setFallback] = useState(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const requestClose = useOverlayHistoryClose(true, () => {
+    if (busy) return false;
+    onClose();
+  });
 
   useEffect(() => {
     const element = dialog.current;
@@ -61,7 +66,7 @@ export function FeedbackShareDialog({ shot, gaugeReason, ui, onClose, onShotShar
 
   return (
     <dialog ref={dialog} aria-labelledby="feedback-share-title"
-      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+      onCancel={(event) => { event.preventDefault(); if (!busy) requestClose(); }}
       className={`m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[#3a3836] p-4 backdrop:bg-black/70 ${ui.card} ${ui.text}`}>
       <form onSubmit={(event) => { event.preventDefault(); void deliver(); }} className="space-y-3">
         <h2 id="feedback-share-title" className="text-base font-bold">{shot ? 'Report issue' : 'Send us a clip'}</h2>
@@ -94,7 +99,7 @@ export function FeedbackShareDialog({ shot, gaugeReason, ui, onClose, onShotShar
         {error && <p role="alert" className="text-sm">{error}</p>}
         {status && <p role="status" className="text-sm">{status}</p>}
         <div className="flex justify-end gap-3">
-          <button type="button" disabled={busy} onClick={onClose} className="min-h-11 px-2">
+          <button type="button" disabled={busy} onClick={requestClose} className="min-h-11 px-2">
             {fallback ? 'Done' : 'Cancel'}
           </button>
           {shot && !fallback && <button type="button" disabled={busy} onClick={() => void deliver(true)}

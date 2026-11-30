@@ -1,7 +1,18 @@
+import { useEffect } from 'react';
+
 /**
  * Pre-shot zero check when Lab camera pressure is enabled.
  */
 export function LabPressurePreShotConfirm({ open, onYes, onRecalibrate, onCancel, ui }) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const cancelOnAndroidBack = (event) => {
+      event.preventDefault();
+      onCancel();
+    };
+    document.addEventListener('dialin-android-back', cancelOnAndroidBack);
+    return () => document.removeEventListener('dialin-android-back', cancelOnAndroidBack);
+  }, [open, onCancel]);
   if (!open) return null;
   return (
     <div

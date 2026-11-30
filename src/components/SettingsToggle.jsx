@@ -8,7 +8,7 @@ export function SettingsToggle({ checked, onChange, label, disabled = false }) {
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative w-11 h-6 rounded-full shrink-0 transition-colors disabled:opacity-50 ${
+      className={`hit-target-y relative w-11 h-6 rounded-full shrink-0 transition-colors disabled:opacity-50 ${
         checked ? 'bg-[#c88a4b]' : 'bg-[#3d3830]'
       }`}
     >

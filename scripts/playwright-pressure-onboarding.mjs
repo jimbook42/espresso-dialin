@@ -60,7 +60,7 @@ async function checkPressureRoot(browser, viewport) {
     page.setDefaultTimeout(7000);
     await page.goto(previous);
     await page.goto(server.url);
-    const choice = page.getByRole('radio', { name: 'Pressure Tracker', exact: true });
+    const choice = page.getByRole('radio', { name: 'Track pressure only', exact: true });
     await choice.waitFor();
     const rootLength = await page.evaluate(() => history.length);
     assert.equal(await page.evaluate(() => history.state?.dialTab), undefined);
@@ -70,6 +70,7 @@ async function checkPressureRoot(browser, viewport) {
     }
     await choice.check();
     await button(page, 'Continue').click();
+    await button(page, 'Finish').click();
     await current(page, 'pressure');
     assert.equal(await page.evaluate(() => history.length), rootLength);
     assert.deepEqual(await rows(page, 'settings'), [{ id: 'global', experiencePreference: 'pressure' }]);
@@ -83,10 +84,11 @@ async function checkPressureRoot(browser, viewport) {
     assert.deepEqual(await rows(page, 'settings'), [{ id: 'global', experiencePreference: 'pressure' }]);
 
     settings = await openSettings(page);
+    await button(settings, 'My setup').click();
     await settings.getByRole('combobox').filter({
       has: page.getByRole('option', { name: 'Timemore Black Mirror Dot', exact: true }),
     }).selectOption('timemore-dot');
-    await button(settings, 'Save & Close').click();
+    await button(settings, 'Close settings').click();
     await settings.waitFor({ state: 'hidden' });
     await current(page, 'pressure');
     await scale.getByRole('option', { name: 'Simulated', exact: true }).waitFor({ state: 'attached' });

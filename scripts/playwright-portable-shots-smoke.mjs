@@ -117,11 +117,13 @@ try {
   await sourceShare.getByRole('button', { name: 'Close' }).click();
   await sourceShare.waitFor({ state: 'hidden' });
   await source.getByTitle('Settings', { exact: true }).click();
+  await source.getByRole('button', { name: 'Data & backup', exact: true }).click();
   const backup = await grabDownload(source, 'Download all shots as JSON');
   assert.equal(backup.bytes.toString(), single.bytes.toString());
 
   const target = await openOfflinePage(false);
   await target.getByTitle('Settings', { exact: true }).click();
+  await target.getByRole('button', { name: 'Data & backup', exact: true }).click();
   const input = target.getByLabel('Restore shot backup');
   const invalid = { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{') };
   await input.setInputFiles(invalid);

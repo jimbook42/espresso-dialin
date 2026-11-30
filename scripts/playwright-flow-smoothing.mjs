@@ -37,6 +37,7 @@ function updateDisplay(page, visible) {
 
 async function setMode(page, current, next) {
   await updateDisplay(page, true);
+  await page.getByRole('button', { name: 'Tracking & graphs', exact: true }).evaluate((node) => node.click());
   const toggle = page.getByRole('switch', { name: 'Smooth flow graphs', exact: true });
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), String(current));

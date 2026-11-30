@@ -261,6 +261,7 @@ try {
       await chart.getByRole('img', { name: 'Flow rate (g/s)' }).waitFor();
     }
     await page.getByTitle('Settings', { exact: true }).click();
+    await page.getByRole('button', { name: 'Appearance & app', exact: true }).click();
     await page.getByRole('button', { name: 'Dark', exact: true }).click();
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');

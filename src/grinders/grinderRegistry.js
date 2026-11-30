@@ -24,6 +24,7 @@ import { formatPresetGrindDisplay } from './presetGrinders/dial.js';
 export { isPresetGrinderModel } from './presetGrinders/index.js';
 
 /** Stored grinder identity strings (must not change). */
+export const UNSPECIFIED_GRINDER_ID = 'Unspecified grinder';
 export const SETTE_GRINDER_ID = 'Sette 270Wi';
 export const SUNBEAM_GRINDER_ID = 'Sunbeam Barista Max';
 
@@ -406,6 +407,7 @@ export function defaultBrewTemperatureForGrinder(grinderModel) {
 
 export function formatShotGrindForHistory(shot, settings = null) {
   const model = shot?.grinderModel;
+  if (model === UNSPECIFIED_GRINDER_ID) return '';
   if (isNicheZeroGrinderModel(model)) {
     const formatted = formatNicheZeroSetting(shot?.nicheZeroSetting, settings);
     if (formatted !== '') return formatted;
@@ -496,6 +498,9 @@ export function formatInitialGrindDisplay(grinderModel, initialSetting, settings
 }
 
 export function parseGrindForShotSave(grinderModel, grindState, settings = null) {
+  if (grinderModel === UNSPECIFIED_GRINDER_ID) {
+    return { ok: true, setteMacro: null, setteMicro: null, sunbeamSetting: null, nicheZeroSetting: null, customGrindValue: null };
+  }
   if (isPresetGrinderModel(grinderModel)) {
     return getPresetGrinderDefinition(grinderModel).parseGrindForShotSave(grindState);
   }

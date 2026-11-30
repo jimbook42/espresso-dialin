@@ -2,6 +2,7 @@ import { generateId, knownIssueReasonKeyFromLabel } from './grinderLogic.js';
 import {
   defaultBrewTemperatureForGrinder,
   parseGrindForShotSave,
+  UNSPECIFIED_GRINDER_ID,
 } from '../grinders/grinderRegistry.js';
 import { inferRecipeTargetsFromShots } from './beanRecipeResolution.js';
 import {
@@ -171,6 +172,9 @@ function shotDuplicateKey(shot) {
 
 function grindFieldsFromCsvRow(grinderModel, grindSetting, settings) {
   const grindText = String(grindSetting || '').trim();
+  if (!grindText && grinderModel === UNSPECIFIED_GRINDER_ID) {
+    return { ok: true, fields: parseGrindForShotSave(grinderModel) };
+  }
   if (!grindText) return { ok: false, error: 'Missing grind setting' };
 
   if (/^\d+-[A-I]$/i.test(grindText)) {
@@ -255,6 +259,7 @@ function col(row, header, name) {
  * @param {{
  *   resolveBeanId: (beanName: string) => { beanId: string, created?: boolean },
  *   settings?: object | null,
+ *   preview?: boolean,
  *   existingShots?: object[],
  * }} options
  */
@@ -479,7 +484,7 @@ export async function importShotsFromCsv(database, csvText, options = {}) {
     }
   }
 
-  await database.transaction(
+  if (!options.preview) await database.transaction(
     'rw',
     database.beans,
     database.shots,
