@@ -1,5 +1,13 @@
 # AGENTS.md — espresso-dialin (jimbook42/espresso-dialin)
 
+## Current Android PM source of truth (1 December 2026)
+
+- Before Android PM, QA, release or coding work, read [docs/android/PM_HANDOVER.md](docs/android/PM_HANDOVER.md) and verify the latest Git heads, installed owner build and APK embedded SHA. It supersedes any stale version/state descriptions below.
+- After every meaningful Android build, QA result, owner acceptance or release decision, update that living handover on the authorised working branch with exact evidence, open gates and next steps. Keep legacy release detail in its existing files.
+- The v4.15.10 source tested in Android emulator is `2189bf37d9d5558913fdc8fda92ea1a0168f206f` on `fix/android-qa-v4159`; **Galaxy physical acceptance remains pending**. Do not conflate later documentation commits with the APK embedded SHA.
+- Never merge, publish to Play, deploy the PWA, change signing or uninstall the owner's installed debug app without explicit approval.
+
+
 ## Project
 - Espresso Dial-In PWA: React 19 + Vite, Dexie (IndexedDB), Tailwind, deployed on Vercel (project `espresso-dialin`, team jimbook).
 - Pressure lab: OpenCV gauge discovery + ONNX needle reader on 64x64 crops + tap calibration. Lives in `src/flairPressureLab/`, behind the `VITE_ENABLE_PRESSURE_LAB` flag. Reader scripts: `scripts/needle-reader/`.
