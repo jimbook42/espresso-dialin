@@ -1,6 +1,6 @@
 # Espresso Dial-In — canonical PM handover
 
-**Last PM update:** 1 December 2026 (NZDT)  
+**Last PM update:** 2 December 2026 (NZDT)  
 **Status:** v4.15.10 Android debug build has passed substantial independent native-emulator QA; **approved for owner's Galaxy S23 Ultra acceptance**, **not** approved for Google Play, external beta, production PWA deployment, or debug-to-Play migration.  
 **Repository:** https://github.com/jimbook42/espresso-dialin  
 **Current repair branch:** `fix/android-qa-v4159`, source/build SHA `2189bf37d9d5558913fdc8fda92ea1a0168f206f`.  
@@ -177,3 +177,15 @@ Marketing/beta assets exist as drafts: recruitment posts, onboarding, missions, 
 ## 12. Immediate PM decision as of 1 December 2026
 
 **GO: owner physical acceptance of v4.15.10 now**, subject to safe full-backup creation and verified in-place signer. Ignore 200% text/landscape as release blockers per owner's preference. Next meaningful deliverables: owner test findings, independent complete-backup restore, then signed AAB/Play internal test planning. **NO-GO: public beta, direct Play install on owner's current debug installation, production deploy, new billing features or large UI redesign** until their respective gates are met.
+
+## 13. Owner-approved grind confirmation — 2 December 2026
+
+**Status:** APPROVED FOR IMPLEMENTATION; not implemented or QA verified. Owner reported occasionally physically following the recommended grind but forgetting to update the app. Incorrect recorded settings can corrupt shot attribution and subsequent recommendation learning. This is a focused data-integrity improvement, not a redesign.
+
+**Scope:** On normal new-shot Log shot, before persistence or recommendation/learning side effects, compare the validated recorded grinder setting with the applicable active recommendation for the same shot/grinder context using existing canonical grinder semantics. Only prompt on a genuine mismatch; no prompt for match, no applicable recommendation, unspecified grinder or pressure-only. Freeze relevant recommendation/draft context across confirmation; do not infer physical grinder state. Existing imports, historical shots and unrelated save flows stay unchanged.
+
+**Approved copy/UX example:** Title “Confirm grind setting”; body “Your recorded grind setting differs from the recommendation. What setting was your grinder actually on?” Options: “14-E — Recommended setting” / “I hadn't updated the app.”; “14-G — Recorded setting” / “My grinder was on a different setting to the recommendation.”; “Another setting” with existing grinder-specific validated input. Use actual dynamic values. Neither option preselected; no inference of intention. Confirm & log shot enabled only on valid explicit choice. Cancel/Android Back returns to intact unsaved draft, without writes or learning. Preserve current visual design.
+
+**Save contract:** Confirmed actual setting goes through the existing single-shot save/recommendation pipeline, including current grinder setting and future recommendation according to existing domain semantics; no stale input, duplicated saves or learning, fake measurements, history rewrites, schema or dependency changes. Preserve original recommendation provenance where already supported. Failed save remains recoverable and must not apply learning twice. Test all branches, draft recovery, cancellation, double taps, applicable/stale recommendation contexts, stepped/micro/custom grinders where supported, and existing normal matching path. Shared PWA/Android source change; no PWA deployment.
+
+**Release plan:** Owner approved implementation on 2 December; next proposed Android debug candidate v4.15.11/versionCode 10, subject to checking unused code and preserving debug signer/package. Work on authorised repair branch `fix/android-qa-v4159` from current remote HEAD; preserve frozen v4.15.10 APK/source and do not overwrite it. v4.15.10 Galaxy acceptance has not been confirmed in this conversation; do not mark passed or waive physical/restore/signing gates. Codex to produce focused changes, automated evidence, distinct APK and updated handover/ledger; independent Grok QA then PM review before owner installs next candidate. No merge, deployment, Play submission, signing change, uninstall or real-data manipulation authorised.
