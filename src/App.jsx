@@ -13,6 +13,7 @@ import {
   classifyShotOutcome,
   getRecommendationEvidenceContext,
   recipeContextForShot,
+  shotMatchesRecipeContext,
   beanIsDecaf,
   decafContextNote,
   getHistoricalRoastBaseline,
@@ -50,6 +51,7 @@ import { isPressureLabEnabled } from './config/pressureLabFlag.js';
 import { PressureProfileChart } from './components/PressureProfileChart';
 import { ShotTimerWeightReadout } from './components/ShotTimerWeightReadout.jsx';
 import { GrinderGrindControls } from './components/GrindControls';
+import { GrindConfirmationDialog } from './components/GrindConfirmationDialog.jsx';
 import { formatGrindRecommendationSummary } from './utils/grindRecommendationDisplay.js';
 import { formatBeanDisplayName, formatBeanRoasterRoastLine } from './utils/beanDisplayName.js';
 import { formatLocalCalendarDate } from './utils/localCalendarDate.js';
@@ -137,6 +139,7 @@ import {
 import {
   formatRecFollowedForCsv,
   resolveRecommendationFollowedForSave,
+  recommendationForGrindConfirmation,
 } from './utils/recommendationFollowed.js';
 import { buildLabPressureShotFields } from './flairPressureLab/labPressureShotFields.js';
 import {
@@ -528,6 +531,7 @@ export default function App() {
   const timerStartingRef = useRef(null);
   const dialSaveRef = useRef(false);
   const [dialSaving, setDialSaving] = useState(false);
+  const [grindConfirmation, setGrindConfirmation] = useState(null);
   const [dialShotPending, setDialShotPending] = useState(false);
   const standaloneCaptureRef = useRef(null);
   const standaloneSaveRef = useRef(false);
@@ -551,8 +555,6 @@ export default function App() {
   const labPressureOpenCalibrateRef = useRef(() => {});
   const labShotReplayCommitRef = useRef(null);
   const labShotReplayDiscardRef = useRef(null);
-  /** Dial-in recommendation card source of truth at save time (see displayDynamicRec). */
-  const displayedDialInRecRef = useRef(null);
   const [labReplayShotId, setLabReplayShotId] = useState(null);
   const [labReplayOpen, setLabReplayOpen] = useState(false);
   const [labReplayPayload, setLabReplayPayload] = useState(null);
@@ -1667,6 +1669,7 @@ export default function App() {
   };
 
   useLayoutEffect(() => {
+    if (grindConfirmation) return;
     if (shotBackLocked && !isSettingsOpen && !weighingViewOpen) {
       armShotBackGuard();
       return;
@@ -1682,7 +1685,7 @@ export default function App() {
   useLayoutEffect(() => {
     navigationContextRef.current = { activeTab, experience, brewGuideEnabled, showPressureTab,
       locked: shotBackLocked,
-      overlay: isSettingsOpen || weighingViewOpen };
+      overlay: isSettingsOpen || weighingViewOpen || Boolean(grindConfirmation) };
   });
   const validNavigationTab = (tab, context) => {
     if (tab === 'pressure' && !context.showPressureTab) return 'dial';
@@ -1822,6 +1825,11 @@ export default function App() {
       document.removeEventListener('dialin-android-back', protectShotOnAndroidBack);
     };
   }, []);
+  const requestCloseGrindConfirmation = useOverlayHistoryClose(Boolean(grindConfirmation), () => {
+    if (dialSaveRef.current) return false;
+    setGrindConfirmation(null);
+    return true;
+  });
   const requestCloseSettings = useOverlayHistoryClose(isSettingsOpen, () => {
     if ((savingCustomGrinder && !customGrinderSavedRef.current) || savingSetup || csvBusy) return false;
     if (settingsHaveDraft && !customGrinderSavedRef.current && !window.confirm('Discard unsaved custom grinder changes?')) return false;
@@ -2535,7 +2543,7 @@ export default function App() {
 
   const handleLogShot = async (e) => {
     e.preventDefault();
-    if (dialSaveRef.current || timerStartingRef.current || shotStartedAtRef.current != null
+    if (grindConfirmation || dialSaveRef.current || timerStartingRef.current || shotStartedAtRef.current != null
       || shotCountdownValue != null || timerStartPending || yieldSettleTimerRef.current) return;
     setValidationError('');
 
@@ -2582,33 +2590,68 @@ export default function App() {
       setValidationError(parsedGrind.error);
       return;
     }
+    if (!activeBean || !activeRecipe) {
+      setValidationError('Missing active coffee profile or recipe.');
+      return;
+    }
+
+    // The card can show a starting estimate from another recipe. Only current
+    // recipe evidence or an explicit basket adjustment applies to this shot.
+    const hasCurrentRecipeEvidence = !dynamicRec?.recommendedSetting
+      || beanShotsForGrinder.some((shot) => shotMatchesRecipeContext(shot, activeRecipe, flairEnabled));
+    const applicable = recommendationForGrindConfirmation({
+      displayedRecommendation: hasCurrentRecipeEvidence && logGrinderModel === grinderModel
+        ? displayDynamicRec : null,
+      grinderModel: logGrinderModel,
+      settings: appSettings,
+      experience,
+    });
+    const draftId = manualDraftId.current;
+    const save = (actualGrind) => persistDialShot({
+      draftId,
+      logGrinderModel,
+      actualGrind,
+      parsedTime,
+      parsedYield,
+      parsedDose,
+      recommendationFollowed: resolveRecommendationFollowedForSave({
+        displayedRecommendation: applicable?.recommendation,
+        grinderModel: logGrinderModel,
+        settings: appSettings,
+        savedGrind: actualGrind,
+      }),
+    });
+    if (applicable && resolveRecommendationFollowedForSave({
+      displayedRecommendation: applicable.recommendation,
+      grinderModel: logGrinderModel,
+      settings: appSettings,
+      savedGrind: parsedGrind,
+    }) === false) {
+      setGrindConfirmation({
+        grinderModel: logGrinderModel,
+        settings: appSettings,
+        recordedGrind: parsedGrind,
+        recommendedGrind: applicable.grind,
+        recommendedSetting: applicable.recommendation.recommendedSetting,
+        save,
+      });
+      return;
+    }
+    await save(parsedGrind);
+  };
+
+  const persistDialShot = async ({
+    draftId, logGrinderModel, actualGrind, parsedTime, parsedYield, parsedDose, recommendationFollowed,
+  }) => {
+    if (dialSaveRef.current) return false;
     const {
       setteMacro: finalMacro,
       setteMicro: finalMicro,
       sunbeamSetting: finalSunbeam,
       nicheZeroSetting: finalNicheZero,
       customGrindValue: finalCustomGrind,
-    } = parsedGrind;
-
-    if (!activeBean || !activeRecipe) {
-      setValidationError('Missing active coffee profile or recipe.');
-      return;
-    }
-
+    } = actualGrind;
     const hasLogGrinder = logGrinderModel !== UNSPECIFIED_GRINDER_ID;
-    const recommendationFollowed = hasLogGrinder ? resolveRecommendationFollowedForSave({
-      displayedRecommendation: displayedDialInRecRef.current,
-      grinderModel: logGrinderModel,
-      settings: appSettings,
-      savedGrind: {
-        setteMacro: finalMacro,
-        setteMicro: finalMicro,
-        sunbeamSetting: finalSunbeam,
-        nicheZeroSetting: finalNicheZero,
-        customGrindValue: finalCustomGrind,
-      },
-    }) : null;
-
     const lastShotGrind = lastLearningShot ? {
       setteMacro: lastLearningShot.setteMacro,
       setteMicro: lastLearningShot.setteMicro,
@@ -2660,7 +2703,6 @@ export default function App() {
       }
     ) : null;
 
-    const draftId = manualDraftId.current;
     const shotRecord = {
       // If the app closes between the IndexedDB commit and draft removal, recovery can see the save.
       id: draftId ?? generateId(),
@@ -2709,12 +2751,32 @@ export default function App() {
       ? labShotReplayCommitRef.current?.capture() : null;
     dialSaveRef.current = true;
     setDialSaving(true);
+    setValidationError('');
     try {
-      const persistedId = await db.shots.add(shotRecord);
+      const persistedId = await db.transaction('rw', db.shots, db.settings, async () => {
+        const id = await db.shots.add(shotRecord);
+        if (hasLogGrinder) {
+          // Read preferences inside the shot transaction to preserve concurrent settings changes.
+          const settings = await db.settings.get('global') ?? { id: 'global' };
+          const grindPatch = patchGrindUiForBeanGrinder(
+            settings, activeBean.id, logGrinderModel, grindUiSnapshotFromControls(actualGrind),
+          );
+          const displayHoldClear = clearRecommendationCardDisplayHoldPatch(
+            settings, activeBean.id, logGrinderModel,
+          );
+          await db.settings.put({ ...settings, ...grindPatch, ...displayHoldClear });
+        }
+        return id;
+      });
+      clearPendingGrind(activeBean.id, logGrinderModel);
       clearManualShotDraft(draftId);
       manualDraftId.current = null;
-      trace?.save(shotRecord);
-      recordSavedShotUsage(experience === 'combined' ? 'combined' : 'brew', shotRecord, labPressureShotMetrics);
+      try {
+        trace?.save(shotRecord);
+        recordSavedShotUsage(experience === 'combined' ? 'combined' : 'brew', shotRecord, labPressureShotMetrics);
+      } catch (err) {
+        console.warn('Shot saved but diagnostics could not be recorded:', err);
+      }
       if (labCameraPressureEnabled) {
         try {
           await commitReplay?.(shotRecord.id);
@@ -2723,31 +2785,6 @@ export default function App() {
         }
       }
       setLastSavedShotId(persistedId);
-      try {
-        if (hasLogGrinder) {
-          const displayHoldClear = clearRecommendationCardDisplayHoldPatch(
-            appSettings,
-            activeBean.id,
-            logGrinderModel
-          );
-          if (Object.keys(displayHoldClear).length > 0) {
-            await patchGlobalSettings(db, displayHoldClear);
-          }
-          await persistGrindUiToSettings(
-            logGrinderModel,
-            grindUiSnapshotFromControls({
-              setteMacro: finalMacro,
-              setteMicro: finalMicro,
-              sunbeamSetting: finalSunbeam,
-              nicheZeroSetting: finalNicheZero,
-              customGrindValue: finalCustomGrind,
-            })
-          );
-        }
-      } catch (err) {
-        console.warn('Shot saved but grind preferences could not be updated:', err);
-      }
-      clearPendingGrind(activeBean.id, grinderModel);
       setApplyRecConfirmation('');
       setPendingBasketAdjustment(null);
 
@@ -2786,9 +2823,11 @@ export default function App() {
       setTimeout(() => {
         recommendationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, recScrollDelayMs);
+      return true;
     } catch (err) {
       console.error("Database save failed:", err);
       setValidationError(`Error saving to database: ${err.message || 'Unknown IndexedDB Error.'}`);
+      return false;
     } finally {
       dialSaveRef.current = false;
       setDialSaving(false);
@@ -2929,8 +2968,6 @@ export default function App() {
   const grindRecommendationSummary = displayDynamicRec?.recommendedSetting
     ? formatGrindRecommendationSummary(grinderModel, displayDynamicRec, appSettings)
     : null;
-
-  displayedDialInRecRef.current = displayDynamicRec;
 
   const initialGrindHint = (() => {
     if (!initialGrindHintSource) return null;
@@ -4972,6 +5009,15 @@ export default function App() {
           </div>
         )}
 
+        {grindConfirmation && (
+          <GrindConfirmationDialog
+            confirmation={grindConfirmation}
+            saving={dialSaving}
+            error={validationError}
+            onClose={requestCloseGrindConfirmation}
+            ui={ui}
+          />
+        )}
         <HowItWorksModal open={isHowItWorksOpen} onClose={requestCloseHelp} ui={ui} />
         <BrewGuideIntroModal
           open={activeTab === 'brew' && showBrewGuideIntro}

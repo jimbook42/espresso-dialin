@@ -1,4 +1,24 @@
-import { grindMatchesStoredRecommendation } from '../grinders/grinderRegistry.js';
+import {
+  UNSPECIFIED_GRINDER_ID,
+  getGrinderDefinitionById,
+  grindMatchesStoredRecommendation,
+  parseGrindForShotSave,
+  uiStateFromRecommendedSetting,
+} from '../grinders/grinderRegistry.js';
+import { recommendedSettingFromGrindControls } from './basketChangeAdjustment.js';
+
+export function recommendationForGrindConfirmation({ displayedRecommendation, grinderModel, settings, experience }) {
+  if (experience === 'pressure' || grinderModel === UNSPECIFIED_GRINDER_ID
+    || !displayedRecommendation?.recommendedSetting || displayedRecommendation.previousRecipeDisclaimer
+    || !getGrinderDefinitionById(grinderModel, settings)) return null;
+
+  const controls = uiStateFromRecommendedSetting(grinderModel, displayedRecommendation.recommendedSetting, settings);
+  if (!controls) return null;
+  const grind = parseGrindForShotSave(grinderModel, controls, settings);
+  if (!grind.ok) return null;
+  const recommendedSetting = recommendedSettingFromGrindControls(grinderModel, grind, settings);
+  return recommendedSetting ? { recommendation: { ...displayedRecommendation, recommendedSetting }, grind } : null;
+}
 
 /**
  * Whether the user followed the grind recommendation shown on the Dial-in screen when logging.
