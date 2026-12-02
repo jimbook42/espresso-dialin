@@ -1,9 +1,12 @@
 # Espresso Dial-In — canonical PM handover
 
-**Last PM update:** 2 December 2026 (NZDT)  
-**Status:** v4.15.10 Android debug build has passed substantial independent native-emulator QA; **approved for owner's Galaxy S23 Ultra acceptance**, **not** approved for Google Play, external beta, production PWA deployment, or debug-to-Play migration.  
+**Last update:** 2 December 2026 (NZDT)
+
+**Status:** v4.15.11 Android debug candidate is ready for independent Grok QA and PM review. The v4.15.10 approval for Galaxy acceptance still applies to that build. Galaxy acceptance, external beta, Google Play, production PWA deployment and debug-to-Play migration remain separate gates.
+
 **Repository:** https://github.com/jimbook42/espresso-dialin  
-**Current repair branch:** `fix/android-qa-v4159`, source/build SHA `2189bf37d9d5558913fdc8fda92ea1a0168f206f`.  
+**Current repair branch:** `fix/android-qa-v4159`. The v4.15.11 APK embeds source SHA `41342ddfd833ccd03eddff01b1663b418c556c41`. See §13 for the build and evidence.
+
 **Android feature baseline:** `feat/capacitor-android-poc`, currently `211e5c85ad51c8777591299caee2e2f4bf3202b4` (v4.15.9), as independently checked on 1 December 2026.  
 **Authority:** This document is the *living PM state summary*, not a substitute for the repository, release ledger, tests, or primary QA evidence. If contradictory, verify the underlying source before changing status.
 
@@ -20,6 +23,8 @@
 - **Decision rights:** Codex implements; Grok/independent QA verifies; PM reviews; owner physically tests and authorises risky installations, releases, production deployments, merges and signing changes. Never mark source/Chromium tests as physical-device evidence.
 
 ## 2. Current exact Android release and repository state
+
+The v4.15.11 debug candidate and its independent acceptance gates are in §13. The table below records the frozen v4.15.10 acceptance build.
 
 | Item | Verified or reported value |
 |---|---|
@@ -180,7 +185,7 @@ Marketing/beta assets exist as drafts: recruitment posts, onboarding, missions, 
 
 ## 13. Owner-approved grind confirmation — 2 December 2026
 
-**Status:** APPROVED FOR IMPLEMENTATION; not implemented or QA verified. Owner reported occasionally physically following the recommended grind but forgetting to update the app. Incorrect recorded settings can corrupt shot attribution and subsequent recommendation learning. This is a focused data-integrity improvement, not a redesign.
+**Status:** IMPLEMENTED AND AUTOMATED VERIFIED in v4.15.11. Independent native Android QA and PM review are pending. The owner reported sometimes following the recommendation on the grinder and forgetting to update the app. Confirmation lets the user correct the setting before it enters History and the learning data.
 
 **Scope:** On normal new-shot Log shot, before persistence or recommendation/learning side effects, compare the validated recorded grinder setting with the applicable active recommendation for the same shot/grinder context using existing canonical grinder semantics. Only prompt on a genuine mismatch; no prompt for match, no applicable recommendation, unspecified grinder or pressure-only. Freeze relevant recommendation/draft context across confirmation; do not infer physical grinder state. Existing imports, historical shots and unrelated save flows stay unchanged.
 
@@ -188,4 +193,27 @@ Marketing/beta assets exist as drafts: recruitment posts, onboarding, missions, 
 
 **Save contract:** Confirmed actual setting goes through the existing single-shot save/recommendation pipeline, including current grinder setting and future recommendation according to existing domain semantics; no stale input, duplicated saves or learning, fake measurements, history rewrites, schema or dependency changes. Preserve original recommendation provenance where already supported. Failed save remains recoverable and must not apply learning twice. Test all branches, draft recovery, cancellation, double taps, applicable/stale recommendation contexts, stepped/micro/custom grinders where supported, and existing normal matching path. Shared PWA/Android source change; no PWA deployment.
 
-**Release plan:** Owner approved implementation on 2 December; next proposed Android debug candidate v4.15.11/versionCode 10, subject to checking unused code and preserving debug signer/package. Work on authorised repair branch `fix/android-qa-v4159` from current remote HEAD; preserve frozen v4.15.10 APK/source and do not overwrite it. v4.15.10 Galaxy acceptance has not been confirmed in this conversation; do not mark passed or waive physical/restore/signing gates. Codex to produce focused changes, automated evidence, distinct APK and updated handover/ledger; independent Grok QA then PM review before owner installs next candidate. No merge, deployment, Play submission, signing change, uninstall or real-data manipulation authorised.
+**Implementation.** Log shot compares the validated dial with the active recommendation for the same bean, grinder and recipe. Previous-recipe starting points are inapplicable. The dialog retains the shot and recommendation from the moment Log shot was tapped. The existing grinder controls constrain Another setting to the supported range and increments. An explicit valid choice saves the actual setting and the scoped current grind in one IndexedDB transaction. The recommendation engine receives the actual setting and the existing `recommendationFollowed` field records whether it matched the original recommendation. A failed write leaves the draft and selection available for retry. Android Back and Cancel dismiss the popup and preserve the unsaved draft. The database schema remains version 17.
+
+**Debug candidate, built 2 December 2026.** Branch `fix/android-qa-v4159` started at remote HEAD `05c17f0d87de70b7c69ab4db5abcc8d92d603ef6`. The APK embeds source SHA `41342ddfd833ccd03eddff01b1663b418c556c41`. Preflight confirmed `origin/main` at `182f3141ee9da4a0a964aac7684e588d6708f77d` and both PWA aliases on Vercel deployment `dpl_HrPXRrSxfhCL3YxBQPT2Ho48eCzf`.
+
+| Item | Verified value |
+|---|---|
+| Android | v4.15.11, versionCode 10, package `com.jimbook.espressodialin` |
+| SDK | min API 24, target/compile API 36 |
+| Debug signer SHA-256 | `eed6f6abf590d5e6beaf41fab7c047c0ad82bff78528e67e30f3172b0fe5e44a` |
+| Local APK | `D:\EspressoAndroidToolchain\espresso-dial-in-v4.15.11-debug.apk` (19,230,165 bytes) |
+| APK SHA-256 | `2ea9c5658b8796a470d0f72e69a8eb558c420f7e0e4475eaaa72426001fd781f` |
+| Google Drive | [v4.15.11 debug APK](https://drive.google.com/file/d/1UdE0xcJ_4u4ce6SQybOcLOJQSqbe0Mrc/view?usp=drivesdk), Desktop sync in the existing EspressoAndroidToolchain folder |
+
+Code 10 was unused in the checked Git history, debug ledger and retained code 1–9 APKs. The Play Console ledger remains a prerequisite for any future Play upload. Verified the APK signature, alignment, ZIP integrity, embedded version and full SHA, and all 44 packaged web assets against Capacitor sync. The downloaded Google Drive copy matched the local byte count and SHA-256. The separate v4.15.10 APK in §2 retained its verified SHA-256. [Version-code ledger](PLAY-SIGNING.md#version-code-ledger)
+
+**Automated evidence.**
+
+- Vitest (UTC, 4 workers) passed 975 tests with zero failures and four existing conditional skips. The skips were one Python/NumPy rectification case, the opt-in pressure viewport case and two Linux-box replay fixture cases. The initial unmodified-branch run timed out in HEVC transcoding. The isolated file passed all three tests and the candidate full suite passed.
+- `npm test` under UTC passed, including recommendation tuning, grinder registry, engine snapshots and the dist manifest check. The older v4.14.11 gauge assertion did not reproduce. Vite build, release preflight and Capacitor sync passed.
+- All 11 grind-confirmation scenarios passed in Chromium on both web and Android-mode bundles. They cover all choices, matching, missing and stale recommendations, cancellations, Android Back dispatch, reload recovery, fractional and micro dials, invalid custom choices, failed write and retry, repeated submissions, and a recipe change during confirmation. The tests verify the saved setting, recommendation input and existing history.
+- Seven existing browser scripts passed for shot screen and stop, manual draft navigation, B15 data safety, full-app archive and restore, recommendation ageing, and the Android-mode History bridge. The supplemental QA3 input-logging script had six passes and two Settings selector timeouts on both the v4.15.10 and v4.15.11 bundles.
+- Android debug assembly and instrumentation compilation passed. Host unit tests passed 6/6. Repository lint reports 79 errors and 9 warnings. `App.jsx` went from 11 errors and 6 warnings to 10 errors and 6 warnings. The other edited source and browser test files have no diagnostics. No live needle exam was run.
+
+**Acceptance gates.** Independent Grok QA should verify the checksum, run the confirmation and Android Back flows on a disposable native emulator, and rehearse an in-place versionCode 9 → 10 update with test data before PM review. Owner Galaxy acceptance, real camera and BLE checks, and independent restore of an external `.dialinbackup` remain pending. Preserve the owner's install and the v4.15.10 APK. No Play submission or PWA deployment was performed for this candidate.

@@ -1,6 +1,6 @@
 # Android signing, transition and release checklist
 
-Status as of 25 November 2026. The current local test artifact is the locally signed v4.15.8 debug APK for Galaxy S23 Ultra acceptance. The release variant has no checked-in signing configuration. A signed release AAB, keys and Play-generated APK are pending.
+Status as of 2 December 2026. The latest local debug candidate is v4.15.11, pending independent native QA and PM review. The release variant has no checked-in signing configuration. A signed release AAB, keys and Play-generated APK are pending.
 
 ## Signing identities
 
@@ -48,7 +48,10 @@ The checked-in package is `com.jimbook.espressodialin`. Source and the debug art
 | 4.15.6 | 5 | Debug PNG fix |
 | 4.15.7 | 6 | Debug Galaxy acceptance build. Device testing pending. |
 | 4.15.8 | 7 | Debug Galaxy S23 Ultra acceptance build. Device testing pending. |
-| First Play internal candidate | Next approved unused code above 7 and every prior Play upload | Unassigned. Confirm the actual Console ledger first. |
+| 4.15.9 | 8 | Debug flow smoothing build. Last confirmed installed owner build. |
+| 4.15.10 | 9 | Debug Android reliability and setup acceptance build, preserved separately. |
+| 4.15.11 | 10 | Debug Grind Setting Confirmation candidate. Independent QA and PM review pending. |
+| First Play internal candidate | Next approved unused code above 10 and every prior Play upload | Unassigned. Confirm the actual Console ledger first. |
 
 ### v4.15.7 local debug acceptance artifact
 
@@ -64,6 +67,15 @@ The checked-in package is `com.jimbook.espressodialin`. Source and the debug art
 - Package `com.jimbook.espressodialin`, versionName `4.15.8`, versionCode `7`, min API 24, target API 36. Code 7 was unused in the local ledger and existing APKs, and exceeds v4.15.7's code 6. Both APKs verified with signer SHA-256 `eed6f6abf590d5e6beaf41fab7c047c0ad82bff78528e67e30f3172b0fe5e44a`. The package, signing key and WebView origin match the previous build and support an in-place update after the owner verifies an external `.dialinbackup`.
 - Release preflight, production web build, Capacitor sync, Android Java compilation, six Android host tests, 182 focused Vitest tests, Android History browser acceptance, and debug assembly passed. Signature, alignment, ZIP CRCs, embedded provenance and all 44 packaged web files were verified. The first packaging attempt stopped on a Windows-locked Gradle cache. A fresh intermediates directory produced the single APK.
 - Physical Galaxy S23 Ultra acceptance is pending. There was no installation, production deployment or Play submission.
+
+### v4.15.11 local debug QA artifact
+
+- Built 2 December 2026 from `41342ddfd833ccd03eddff01b1663b418c556c41` on `fix/android-qa-v4159`. The APK embeds this full SHA. Code 10 was unused in checked Git history and retained APKs.
+- Package `com.jimbook.espressodialin`, versionCode 10, min API 24, target/compile API 36. Debug signer SHA-256 `eed6f6abf590d5e6beaf41fab7c047c0ad82bff78528e67e30f3172b0fe5e44a` matches v4.15.10.
+- Local artifact `D:\EspressoAndroidToolchain\espresso-dial-in-v4.15.11-debug.apk` (19,230,165 bytes). APK SHA-256 `2ea9c5658b8796a470d0f72e69a8eb558c420f7e0e4475eaaa72426001fd781f`. The downloaded Google Drive copy matched the local SHA-256. [Download the v4.15.11 debug APK](https://drive.google.com/file/d/1UdE0xcJ_4u4ce6SQybOcLOJQSqbe0Mrc/view?usp=drivesdk)
+- v4.15.10 retained separately. Local SHA-256 rechecked as `5c81b083a205de0d7bf61f77963a042a173ca9a79ff78a0ff9419af88953b819`. [Download the v4.15.10 debug APK](https://drive.google.com/file/d/1hHlXHOFbKK0XqdlCZHMR5CLiIqTjjRLf/view?usp=drivesdk)
+- Release preflight, Android sync, debug assembly, instrumentation compilation, 6 host tests, 975 Vitest tests and 11 browser confirmation scenarios passed. Signature, alignment, archive integrity and all 44 packaged web files were verified. Native test execution, the disposable in-place upgrade, physical acceptance and independent backup restore remain open. [Full implementation and test record](PM_HANDOVER.md#13-owner-approved-grind-confirmation--2-december-2026)
+- When the recorded setting differs from the recommendation, select the setting you actually used before saving. Cancel or Android Back keeps the unsaved shot. Wait for PM approval before updating the Galaxy. Verify an external `.dialinbackup` before an in-place update. Send feedback through Help & diagnostics.
 
 Record track, versionName/code, full SHA, certificate fingerprints and artifact digest before any upload. Once used for a Play upload, a code cannot be reused. Assign a higher code to replacement builds, including fixes on test tracks. [Version your app](https://developer.android.com/studio/publish/versioning)
 
